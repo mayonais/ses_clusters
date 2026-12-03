@@ -1,0 +1,4 @@
+"scenario","effect","bias","RMSE","replicates"
+"original","acute_heat_rw2_dev",4.75785280616497e-06,1.03812338949611,5
+"original","acute_heat_rw2_shared",-5.57196010144015e-06,1.03755958504187,5
+"original","doy",-8.79664689084609e-06,0.115063123390513,5

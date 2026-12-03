@@ -30,7 +30,7 @@ calenviroscreen/
 
 /Los_Angeles_discrete_none_HEAT/
 /archive/
-!/methods/*.pdf
+!/methods/project_methodology/main.pdf
 
 # Keep exported map PDFs.
 !/maps/**/*.pdf
@@ -48,7 +48,6 @@ calenviroscreen/
 /Los_Angeles_discrete_none/climate_zone_added_nb_pc/excess_rate_checkpoint.rds
 /Los_Angeles_discrete_none/climate_zone_added_nb_pc/stdout.txt
 /Los_Angeles_discrete_none/climate_zone_added_nb_pc/stderr.txt
-!/methods/climate_zone_added_nb_pc/*.pdf
 
 # Keep model execution work and restart logs local.
 **/inla_work/
@@ -58,4 +57,10 @@ calenviroscreen/
 **/*_stderr.txt
 **/protected_files.rds
 **/matched_inputs.rds
-/methods/climate_zone_added_nb_pc/build/
+
+# Keep reproducible simulation code and exported results; retain caches locally.
+/LA_simulated_ed/**/*.rds
+
+# Methods build files and review records are local artifacts.
+/methods/**/build/
+/methods/**/compile_result.json

@@ -29,6 +29,16 @@ exchangeable_pc_prior <- function(K, u = 0.5, alpha = 0.1) {
   # INLA interpolates a log-density table on its internal theta scale.
   # theta = log((1+(K-1)*rho)/(1-rho)); the Jacobian is already included.
   bounds <- c(-300, 120)
+  # More exchangeable groups can require a wider internal-scale table to retain
+  # the same PC prior mass. The five-zone baseline keeps its original bounds.
+  boundary_distance <- function(theta) {
+    a <- K - 1
+    log_sum <- pmax(theta, log(a)) + log1p(exp(-abs(theta - log(a))))
+    sqrt(pmax(0, K * log_sum - theta - K * log(K)))
+  }
+  for (side in seq_along(bounds))
+    while (lambda * boundary_distance(bounds[side]) < -log(1e-9))
+      bounds[side] <- 2 * bounds[side]
   outer_step <- 0.05
   theta <- sort(unique(c(seq(bounds[1], -10, by = outer_step), seq(-10, 10, by = 0.002),
     seq(10, bounds[2], by = outer_step), 0)))

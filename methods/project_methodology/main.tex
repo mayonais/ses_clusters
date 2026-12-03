@@ -1,0 +1,1381 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,booktabs,longtable,array,microtype,tabularx}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage[colorlinks=true,linkcolor=MidnightBlue,urlcolor=MidnightBlue,citecolor=MidnightBlue]{hyperref}
+\hypersetup{pdftitle={Los Angeles Heat and Emergency Department Analysis: Mathematics and Methodology},pdfauthor={Project methods documentation}}
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Los Angeles heat and ED analysis}
+\fancyhead[R]{\small Current model}
+\fancyfoot[C]{\thepage}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\setlist{itemsep=0.2em,topsep=0.3em}
+\setlength{\emergencystretch}{2em}
+\newcommand{\E}{\operatorname{E}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Prob}{\operatorname{Pr}}
+\newcommand{\IRR}{\operatorname{IRR}}
+\newcommand{\Normal}{\operatorname{N}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\file}[1]{\path{#1}}
+\title{Los Angeles Heat and Emergency Department Analysis\\[0.4em]\large Mathematics and Methodology of the Current Workflow}
+\author{Project methods documentation}
+\date{December 3, 2026}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+This project groups Los Angeles ZIP Code Tabulation Areas by socioeconomic
+profiles, reconstructs suppressed daily emergency department (ED) counts, and
+models their association with daily heat. The current analysis uses a
+population-offset negative-binomial model, ZIP-specific random intercepts,
+a seasonal second-order random walk, and shared plus correlated climate-zone
+heat curves. This document explains the implemented mathematics, posterior
+contrasts, signed excess-rate calculation, sensitivity analyses, and simulation
+checks. It describes the current code and saved outputs, rather than proposing
+a replacement model. Reconstruction uncertainty, fixed cluster assignments,
+restricted SES effect modification, and interpretation of the data and derived
+rates are stated explicitly. A read-only inspection of the current inputs also
+shows that every nonzero modeled daily count was reconstructed. This makes
+the treatment of suppression central to interpretation of the heat response.
+\end{abstract}
+
+\newpage
+\begingroup
+\small
+\setlength{\parskip}{0pt}
+\tableofcontents
+\endgroup
+\newpage
+
+\section*{How to read this document}
+\addcontentsline{toc}{section}{How to read this document}
+The analysis has five connected stages. First, ACS profiles define groups of
+areas with similar characteristics. Second, daily visit counts are reconstructed
+from suppressed daily cells and available monthly information. Third, heat is
+split into an area mean and daily deviations from that mean. Fourth, a Bayesian
+count model estimates rates and heat-response curves. Finally, posterior
+contrasts summarize relative changes and signed differences in rates.
+
+The main text explains each stage in words before giving its mathematics.
+Appendix~\ref{app:acs} gives the exact ACS numerator and denominator cells;
+Appendix~\ref{app:implementation} connects the mathematical terms to the R
+implementation. Section~\ref{sec:issues} separates confirmed implementation
+facts from matters that still need scientific justification. The document
+describes the existing analysis; it does not change its data, fitted models,
+or maps.
+
+Three quantities should be kept distinct throughout:
+\begin{center}
+\begin{tabularx}{\linewidth}{p{0.23\linewidth}X}
+\toprule
+Quantity & Question it answers \\
+\midrule
+Baseline cluster IRR & How do fitted baseline rates differ from reference
+cluster 6, conditional on the remaining terms? \\
+One-SD heat IRR & Within a zone, how does the fitted rate change between
+acute-heat values 0 and 1, approximated on the saved grid? \\
+Signed excess rate & Within an SES cluster, what is the average difference
+between the fitted observed-heat rate and the fitted cluster-month-reference
+rate? \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Scope, study design, and notation}
+The authoritative fitting entry point is \file{hri_ed_analysis.R}. The primary
+results folder is
+\begin{quote}\small
+\file{Los_Angeles_discrete_none/climate_zone_added_nb_pc/}.
+\end{quote}
+Earlier linear-heat models and older methods drafts describe different
+specifications. In particular, the current model has \emph{no fixed linear
+acute-heat slope and no SES-by-acute-heat interaction}.
+
+The retained study dates are May 1--October 31, 2018: 184 calendar days.
+There are 309 modeled ZIP identifiers, 14 socioeconomic clusters, five assigned
+climate zones, and 54,910 usable ZIP-day observations. The reconstructed daily
+file has 56,856 rows; 1,946 rows are excluded for unavailable heat. These counts
+describe the saved inputs inspected for this document. The code checks the
+preserved row layout when fitting; it does not reconstruct eligibility from
+a new study-period query.
+
+\begin{center}
+\begin{tabular}{p{0.18\linewidth}p{0.73\linewidth}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$i,t$ & ZIP identifier and calendar day. \\
+$k(i),z(i)$ & Fixed SES-cluster assignment and climate zone for ZIP $i$. \\
+$Y_{it},N_{it}$ & Reconstructed daily ED count and population exposure. \\
+$H_{it},Z_{it}$ & Recorded maximum heat index and its county-standardized value. \\
+$c_i,x_{it}$ & ZIP mean standardized heat and the deviation from that mean. \\
+$\lambda_{it},M_{it}$ & Daily rate per resident and expected daily count. \\
+$s,f,g_z,u_i$ & Seasonal curve, shared heat curve, zone deviation, and ZIP intercept. \\
+$r,\tau_j,\rho$ & NB size, component precisions, and zone correlation. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Here ``ZIP'' follows the ED data and model identifiers. ACS covariates and map
+polygons are ZCTAs. The scripts match their five-digit identifiers directly;
+this is an operational geographic linkage, not proof that postal ZIP and ZCTA
+boundaries coincide.
+
+\paragraph{Input provenance.}
+The source ED filenames are \file{datasets/Dummy_20241005_TotalERDaily.csv} and
+\file{datasets/Dummy_20241005_TotalERMonthly.csv}. Their names contain
+\code{Dummy}; the filenames alone do not establish whether the counts are
+synthetic, perturbed, or observed. Numerical summaries below characterize those
+project inputs and saved fits; empirical public-health claims require
+confirmation of their provenance.
+The modeled outcome is specifically the field \code{D2Dx1}, renamed
+\code{D2} after reconstruction. The supplied general CalHeatScore methods
+document describes several heat-related diagnoses, but does not establish
+which diagnosis group the field \code{D2Dx1} represents in these particular
+files. The exact case definition, diagnosis position, and encounter exclusions
+therefore remain data-dictionary requirements.
+
+The ED-file population is constant within each modeled ZIP and is the
+denominator used in fitting. It is not replaced by the ACS clustering
+population. None of the 309 ED population values equals its matched ACS value;
+the ED-to-ACS population ratio ranges from 0.511 to 1.336. Different population
+years or geographic definitions can legitimately produce different values,
+but their provenance must be specified before reporting comparable rates.
+
+\section{Socioeconomic profiles and clustering}
+\subsection{ACS inputs and geographic selection}
+\file{create_cluster.R} requests 2018 ACS five-year estimates for California
+ZCTAs and constructs 20 demographic, socioeconomic, housing, and occupational
+indicators. ACS units with positive total population are selected using
+identifiers from 2020 ZCTA polygons intersecting the Los Angeles County boundary.
+The spatial filter includes intersecting ZCTAs; it does not apportion their ACS
+population or covariates to only the part inside the county.
+
+Most indicators are proportions of selected ACS numerator counts over the
+corresponding ACS total; median household income remains on its monetary scale.
+The exact ACS cell identifiers and numerator sums are specified in
+\file{create_cluster.R} and transcribed in Appendix~\ref{app:acs}. The following
+list names the 20 inputs.
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.46\linewidth}>{\raggedright\arraybackslash}p{0.46\linewidth}}
+\toprule
+Indicator & Code variable \\
+\midrule
+\endhead
+Non-Hispanic White proportion & \code{pct_white} \\
+Non-Hispanic Black proportion & \code{pct_black} \\
+Non-Hispanic Asian proportion & \code{pct_asian} \\
+Hispanic proportion & \code{pct_hispanic} \\
+Poverty proportion & \code{poverty_rate} \\
+Renter cost-burden proportion & \code{renter_burden_rate} \\
+Housing with more than two occupants per room & \code{housing_overcrowding} \\
+Median household income & \code{median_income} \\
+Adults aged 25+ without a high-school diploma & \code{education_low} \\
+Population younger than 18 & \code{pct_age17} \\
+Households without telephone service & \code{no_phone_rate} \\
+Population aged 65 and older & \code{pct_age65} \\
+Uninsured proportion & \code{uninsured_rate} \\
+People aged 5+ speaking English not well or not at all & \code{language_isolation} \\
+Disability proportion & \code{disability_rate} \\
+Selected outdoor-industry proportion & \code{outdoor_worker_rate} \\
+Unemployed share of labor force & \code{unemployment_rate} \\
+Older adults living alone & \code{elderly_alone_rate} \\
+Mobile-home/boat/RV/van housing share & \code{alt_housing_rate} \\
+Selected older-housing proportion & \code{old_housing_rate} \\
+\bottomrule
+\end{longtable}
+
+Each indicator is converted to four rank-based bins using \code{ntile(v,4)}.
+Thus the clustering uses relative categories, not original-unit distances.
+Ties can be split between bins; missing indicators remain missing in the
+prepared clustering table. ACS sampling margins of error are not supplied to
+the clustering model.
+
+\subsection{Categorical mixture and posterior similarity}
+PReMiuM performs Dirichlet-process mixture clustering \cite{premium}. With
+\code{excludeY=TRUE}, the ED outcome does not enter this stage. A schematic
+description of its categorical covariate model is
+\begin{align}
+ \Prob(C_i=h\mid\boldsymbol\pi)&=\pi_h,\qquad \sum_h\pi_h=1,\\
+ \Prob(\mathbf q_i\mid C_i=h,\boldsymbol\phi)
+ &=\prod_{j=1}^{20}\phi_{hj,q_{ij}},\qquad
+ \sum_{a=1}^4\phi_{hja}=1,
+\end{align}
+where $q_{ij}$ is the quartile category and $\phi_{hja}$ is a component-specific
+category probability. This is a description of the mixture structure; component
+and concentration hyperparameters are left at package defaults by the project.
+It is not a joint ED-outcome profile-regression fit.
+
+A standard representation of the Dirichlet-process weights is
+\begin{equation}
+ V_h\mid a_{\rm DP}\sim\operatorname{Beta}(1,a_{\rm DP}),\qquad
+ \pi_h=V_h\prod_{l<h}(1-V_l).
+\end{equation}
+The concentration $a_{\rm DP}$ governs the tendency to create additional
+components; it is distinct from the heat model's intercept and precision
+parameters. Conditional independence of indicators holds within a component,
+while mixing components allows association between indicators in the overall
+sample. Missing categorical entries are handled by the package rather than
+being assigned a fifth substantive category \cite{premium}. The original
+clustering package version and its defaults should be retained to reproduce
+that handling exactly.
+
+For MCMC draws $C_i^{(b)}$, posterior co-clustering and dissimilarity are
+\begin{equation}
+ \widehat S_{ii'}=\frac{1}{B}\sum_{b=1}^{B}
+ \mathbf1\{C_i^{(b)}=C_{i'}^{(b)}\},\qquad
+ \widehat D_{ii'}=1-\widehat S_{ii'}.
+\end{equation}
+The script specifies 2,000 burn-in iterations, 10,000 sampling sweeps, and no
+variable selection. For run $i$, the current code sets
+\code{run_seed <- 100L + i}, calls \code{set.seed(run_seed)}, and passes
+\code{seed=run_seed} to \code{profRegr}. This controls both R's generator and
+PReMiuM's separate sampler generator. The explicit sampler seed was added on
+December 3, 2026; previously, the sampler argument was omitted and its
+documented default was the current time \cite{premium-reference}.
+The retained three clustering runs predate this change and were not rerun for
+this document. The change makes future runs reproducible given the same
+inputs, run index, package versions, and settings; reproducing the original
+chains would require their original sampler seeds. The script can append a
+new run to the existing saved dissimilarity list, so the run index is also
+part of the reproducibility record.
+
+Among $L$ runs, the chosen run is closest on average to all runs:
+\begin{equation}
+ \ell_* = \arg\min_{\ell}
+ \frac{1}{L}\sum_{a=1}^{L}
+ \operatorname{mean}_{v}\left|D^{(\ell)}_v-D^{(a)}_v\right|,
+\end{equation}
+where $v$ indexes the stored pairwise entries. The code then calls
+\code{calcOptimalClustering} on the selected run. The documented default applies
+partitioning around medoids over candidate cluster counts and selects by average
+silhouette width \cite{premium-manual}. The current downstream assignments have
+14 clusters. The saved upstream report selects run 2 of 3; pairwise
+dissimilarity correlations range from 0.9958 to 0.9964. Agreement between these
+runs is a stability summary, not a complete MCMC convergence assessment.
+The pairwise comparison loop assumes at least two runs. With a new empty
+run list and one requested run, R's \code{1:(n_runs-1)} creates \code{1:0}
+rather than an empty iterator; this is a fresh-run execution defect. It does
+not invalidate the reported comparisons among the three retained runs.
+
+\subsection{Labels and the reference cluster}
+Human-readable labels use cluster medians of race/ethnicity, age, and income
+indicators and thresholds coded in \file{create_cluster.R}. Labels need not be
+unique, so analysis joins and contrasts use cluster IDs.
+
+A separate descriptive vulnerability score chooses the baseline cluster.
+Let $P(v_i)$ be the empirical percent rank of indicator $v$ over included ZCTAs.
+The five domains are
+\begin{align*}
+ V_{i1}&=\operatorname{mean}\{P(\mathrm{poverty}),1-P(\mathrm{income}),
+ P(\mathrm{unemployment}),P(\mathrm{low\ education}),P(\mathrm{uninsured})\},\\
+ V_{i2}&=\operatorname{mean}\{P(\mathrm{age65}),P(\mathrm{age17}),P(\mathrm{disability}),
+ P(\mathrm{language}),P(\mathrm{no\ phone}),P(\mathrm{elderly\ alone})\},\\
+ V_{i3}&=P(1-\mathrm{White\ proportion}),\\
+ V_{i4}&=\operatorname{mean}\{P(\mathrm{crowding}),P(\mathrm{renter\ burden}),
+ P(\mathrm{alternative\ housing}),P(\mathrm{older\ housing})\},\\
+ V_{i5}&=P(\mathrm{outdoor\ work}),\qquad
+ V_i=\operatorname{mean}_{d=1,\ldots,5}V_{id}.
+\end{align*}
+Means omit missing values as in the implementation. The cluster with the
+smallest unweighted mean $V_i$ is the reference: currently cluster 6.
+This score chooses coefficient coding; it is not fitted as a continuous ED
+predictor and does not order the heat-response curves.
+
+\section{Reconstruction of suppressed daily ED counts}
+\subsection{Initial draws and monthly reconciliation}
+\file{suppressed_data.R} retains records whose identifiers occur in the clustered
+data and whose population is positive. It flags count strings beginning with
+\code{<}. A suppressed daily cell is initially replaced by an integer drawn
+uniformly from $\{1,\ldots,11\}$, using seed 1 for the reconstruction workflow;
+an unsuppressed cell is parsed numerically. Write these initial counts as
+$\widetilde Y_{it}$.
+This assumes that a suppressed cell is positive and less than 12. The source
+suppression convention should be checked, because the string \code{<12} by
+itself does not mathematically exclude zero. Before reconciliation, a uniform
+draw has mean 6 and variance 10; after reconciliation, the completed cells
+are dependent and do not retain that uniform distribution.
+
+Within ZIP-month $(i,m)$, define
+\begin{equation}
+ T_{im}=\sum_{t\in m}\widetilde Y_{it},\qquad
+ b_{it}=\mathbf1\{\text{daily cell suppressed}\},\qquad
+ w_{it}=\begin{cases}
+ \widetilde Y_{it}/T_{im},&T_{im}>0,\\
+ 1/n_{im},&T_{im}=0,
+ \end{cases}
+\end{equation}
+where $n_{im}$ is the number of recorded days in that ZIP-month.
+For an exact monthly total $M_{im}^{\rm obs}$, the allocation pool is
+$P_{im}=\max\{\operatorname{round}(M_{im}^{\rm obs})-\sum_tb_{it},0\}$.
+For a suppressed monthly total $<U_{im}$, reconciliation is applied if
+$T_{im}\ge U_{im}$, using
+$P_{im}=\max\{U_{im}-1-\sum_tb_{it},0\}$.
+
+For either pool, the largest-remainder allocation is
+\begin{align}
+ a_{it}&=P_{im}w_{it},\qquad
+ R_{im}=P_{im}-\sum_t\lfloor a_{it}\rfloor,\\
+ A_{it}&=b_{it}+\lfloor a_{it}\rfloor+
+ \mathbf1\{\operatorname{rank}_{\rm desc}(a_{it}-\lfloor a_{it}\rfloor)
+ \le R_{im}\}.
+\end{align}
+Ties are resolved by row order. The implementation applies branches in this
+order: the all-zero override below, preservation of an original daily zero,
+exact-month allocation, capped suppressed-month allocation, and otherwise the
+initial value with the suppressed-cell lower bound. Because branches are
+applied after allocation, monthly agreement is checked on the final counts
+using explicit assertions rather than assumed from the formula alone.
+The largest-remainder step preserves the chosen target only when the pool is
+feasible, the shares sum to one, and later branches do not remove allocated
+visits. For example, preserving an exact daily zero after assigning it part
+of a pool can destroy that identity. The code's final assertions are therefore
+substantive input checks. For new datasets, exact positive daily cells also
+need to be held fixed explicitly if their preservation is required.
+
+\subsection{All-zero override and what is uncertain}
+When the monthly total is suppressed but $T_{im}=0$, the routine selects one
+recorded day uniformly and assigns one visit to that day. It assigns zero to
+the remaining days. This branch precedes preservation of the original zeros.
+The current saved input contains seven such assignments, six on days retained
+for modeling.
+
+The final checks require agreement with available exact monthly totals and
+require available suppressed monthly totals to lie in $[1,U_{im}-1]$.
+The read-only inspection found 309 ZIP-months with exact totals and no
+disagreement with them. Three ZIP-months have no monthly counterpart:
+90822 in August and September, and 93563 in June. They contain 91 recorded
+daily zeros and no suppressed daily cells. Those groups have no monthly
+reconciliation constraint.
+
+All 7,012 suppressed daily cells remain between 1 and 11 in the saved file,
+and all are retained for modeling. There are 7,018 nonzero modeled rows:
+7,012 reconstructed suppressed cells and six retained one-visit overrides.
+There are \emph{no exact positive daily observations} among the modeled rows.
+Thus every positive daily outcome used to estimate the heat response depends
+on reconstruction. Monthly information can constrain a total but cannot
+identify the dates of visits within that month on its own. Under the assumed
+positive-suppression rule, the daily flags still identify days with at least
+one visit; reconstruction supplies the unknown magnitudes on those days.
+The completed modeled dataset
+has 16,695 visits; that is a reconstructed count total.
+
+The allocation algorithm itself does not enforce a daily upper bound after
+reconciliation. Nor does it guarantee preservation of exact positive daily
+counts for arbitrary future inputs. Current properties of the saved file
+should not be generalized to replacement datasets.
+
+This is \emph{one completed count dataset}. The later Bayesian model conditions
+on it. It does not integrate over unknown daily counts, unknown suppressed
+monthly totals, or the random day selected by the override. Consequently,
+posterior uncertainty is conditional on these reconstruction choices. A
+measurement or suppression model, or multiple constrained reconstructions,
+would address a different and broader uncertainty target.
+Unknown magnitudes are an inherent limitation of suppressed data. Single
+reconstruction is a modeling choice, not evidence of a coding error. Its
+adequacy depends on the intended inference and on how much the results change
+across defensible allocations. The current workflow has not quantified that
+between-reconstruction variation.
+One possible extension is to treat an unknown daily count as a latent integer
+and sum its model likelihood over all allocations compatible with the released
+cells and monthly information. If $\mathcal F$ is that feasible set, the
+observed-data likelihood would involve
+\begin{equation}
+ p(\text{released cells}\mid\mathbf b,\boldsymbol\theta)
+ =\sum_{\mathbf y\in\mathcal F}
+   p(\text{released cells}\mid\mathbf y)
+   \prod_{(i,t)}p(y_{it}\mid\mathbf b,\boldsymbol\theta).
+\end{equation}
+This equation describes a possible suppression-aware model, not the implemented
+likelihood. It would require a verified release mechanism. Multiple constrained
+reconstructions provide a simpler sensitivity analysis, but should allow the
+plausible daily allocation to vary and combine within- and between-reconstruction
+uncertainty.
+
+\section{Heat preparation and climate-zone linkage}
+\subsection{Standardization and within-ZIP centering}
+Zero heat-index values are treated as an unavailable-exposure sentinel.
+Missing heat rows are excluded before scaling; genuine zero ED counts remain.
+Over the retained ZIP-days $\mathcal O$, define
+\begin{align}
+ \bar H&=\frac{1}{|\mathcal O|}\sum_{(i,t)\in\mathcal O}H_{it},&
+ s_H&=\sqrt{\frac{\sum_{(i,t)\in\mathcal O}(H_{it}-\bar H)^2}{|\mathcal O|-1}},\\
+ Z_{it}&=\frac{H_{it}-\bar H}{s_H},&
+ c_i&=\frac{1}{n_i}\sum_{t:(i,t)\in\mathcal O}Z_{it},\qquad x_{it}=Z_{it}-c_i.
+\end{align}
+Every usable ZIP-day receives equal weight. The saved inputs give
+$\bar H=81.25498$ and $s_H=8.578685$ in the heat-index units displayed by the
+project as degrees Fahrenheit. Thus one unit of acute heat is about
+$8.58\,{}^\circ\mathrm F$ above the ZIP's retained-period average, not one ZIP's
+own standard deviation. The between-ZIP term $c_i$ is called chronic heat in
+the code; it is a mean over one observed warm season, not a long-term climatology.
+
+\subsection{Grid evaluation and missing zones}
+The shared heat file preserves a 50-node equally spaced grid
+$a_1<\cdots<a_{50}$, approximately $[-3.824641,3.145619]$.
+Let $q(x)$ denote the nearest-node index, found using midpoint cut points.
+Observed and reference curves are evaluated at $a_{q(x)}$ without linear
+interpolation. Grid spacing is approximately 0.14225 standardized units,
+or $1.22\,{}^\circ\mathrm F$.
+
+The assigned zones are 20, 22, 28, 29, and 30, encoded internally as groups
+1--5. ZIPs 90010, 90704, and 91046 have no assignment. Their zone deviation
+is omitted, while the shared heat curve, population exposure, and ZIP intercept
+remain. The group placeholder used internally for missing zones does not
+assign them the first zone's curve: their deviation index is missing.
+The saved coverage report retains Catalina (90704), with usable heat on
+176 of 184 days. The mainland map window restricts display, not eligibility.
+
+The support differs markedly by zone. The table below counts the usable rows
+and rows at or above the intended upper endpoint $x=1$. It describes support,
+not independent replication: many rows share the same date or ZIP.
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+Zone & ZIPs & ZIP-days & Minimum $x$ & Rows with $x\ge1$ \\
+\midrule
+20 & 3 & 449 & $-3.802$ & 69 \\
+22 & 15 & 2,371 & $-3.448$ & 442 \\
+28 & 120 & 21,613 & $-3.783$ & 3,094 \\
+29 & 144 & 26,030 & $-3.339$ & 2,642 \\
+30 & 24 & 4,080 & $-3.825$ & 691 \\
+Unassigned & 3 & 367 & $-2.576$ & 30 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The two intended contrast endpoints lie within the observed acute-heat range
+of every listed group. This does not guarantee equally precise estimates or
+support for every cluster-month reference at every ZIP. In particular, zone 20
+has only three ZIPs. Predictions at sparse grid nodes depend more on smoothing
+and pooling. The provenance of \file{datasets/cz_zip.csv} and its original
+zone definitions should be recorded; the fit preserves its encoded linkage
+through the shared grid metadata.
+
+\section{The current negative-binomial model}
+\subsection{Likelihood, rate, and population offset}
+Conditional on the latent effects and hyperparameters, counts are modeled as
+independent with
+\begin{align}
+ Y_{it}&\sim\operatorname{NB}(M_{it},r),&
+ M_{it}&=N_{it}\lambda_{it},& \lambda_{it}&=\exp(\eta_{it}),\label{eq:likelihood}\\
+ \E(Y_{it}\mid\eta_{it},r)&=M_{it},&
+ \Var(Y_{it}\mid\eta_{it},r)&=M_{it}+M_{it}^2/r.
+\end{align}
+Here $r>0$ is a common size parameter, not a probability or a ZIP-specific
+dispersion. Its probability mass function is
+\begin{equation}
+ p(y\mid M,r)=\frac{\Gamma(y+r)}{\Gamma(r)\Gamma(y+1)}
+ \left(\frac{r}{r+M}\right)^r\left(\frac{M}{r+M}\right)^y.
+\end{equation}
+As $r\to\infty$, the conditional variance approaches the Poisson variance.
+This matches INLA's default NB variant \cite{inla-nb}. Supplying
+\code{E=Population} places $\log N_{it}$ in the count-scale predictor as an
+offset with coefficient one. The modeled $\eta_{it}$ is on the \emph{rate}
+scale; multiplying a fitted rate by population recovers an expected count.
+
+\subsection{Linear predictor}
+Let $m(t)$ and $w(t)$ denote month and weekday. The implemented predictor is
+\begin{equation}
+\begin{split}
+ \eta_{it}={}&\alpha+\gamma_{k(i)}+\beta_c c_i+\delta_{m(t)}+\omega_{w(t)}
+ +s_t+u_i\\
+ &+f_{q(x_{it})}+\mathbf1\{z(i)\text{ known}\}\,g_{z(i),q(x_{it})}.
+\end{split}\label{eq:predictor}
+\end{equation}
+The reference levels are cluster 6, May, and Sunday. The fixed design has
+26 columns: one intercept, 13 cluster indicators, one chronic-heat coefficient,
+five month indicators, and six weekday indicators.
+
+In words, $\gamma_k$ shifts the baseline for an SES cluster, $\beta_c$ compares
+ZIPs with different retained-season mean heat, and the month, weekday, and
+seasonal terms describe common calendar patterns. The ZIP intercept $u_i$
+captures stable area differences left after those adjustments. The final two
+terms describe the response to a day's heat relative to that ZIP's own mean.
+Only their sum enters the fitted rate for a known zone.
+
+The cluster intercepts describe baseline differences conditional on the other
+terms. The model contains no SES-specific heat slopes. At fixed heat endpoints,
+all clusters in a given climate zone have the same heat IRR. Absolute rate
+differences can still vary through baseline rates, observed heat, zone mix, and
+the reference temperature used for aggregation.
+
+ZIP effects satisfy
+\begin{equation}
+ u_i\mid\tau_u\overset{\rm iid}{\sim}\Normal(0,\tau_u^{-1}).
+\end{equation}
+They allow persistent residual rate differences but impose no geographic
+neighbor structure. The seasonal curve is shared across ZIPs; there is no
+separate ZIP-specific serial residual process or distributed-lag heat term.
+Conditional count independence does not mean all observations are marginally
+independent: days in one ZIP share $u_i$, and observations also share calendar
+and heat-curve effects. The model makes the further assumption that this latent
+structure, together with NB variation, adequately represents their remaining
+dependence.
+
+\subsection{Second-order random walks}
+For a curve $\mathbf v=(v_1,\ldots,v_J)^\top$ at equally spaced indices, the
+RW2 penalty is based on
+\begin{equation}
+ (D_2\mathbf v)_j=v_j-2v_{j+1}+v_{j+2},\quad j=1,\ldots,J-2,
+ \qquad Q_0=D_2^\top D_2.
+\end{equation}
+Its prior density on penalized directions has the kernel
+\begin{equation}
+ p(\mathbf v\mid\tau)\ \propto\
+ \tau^{(J-2)/2}\exp\{-\tfrac12\tau\mathbf v^\top Q_*\mathbf v\},
+ \qquad Q_*=c_{\rm scale}Q_0.
+\end{equation}
+INLA's \code{scale.model=TRUE} supplies a deterministic scaling factor so that
+precision has a comparable generalized-variance interpretation. The seasonal,
+shared-heat, and zone-deviation components have separate precision parameters.
+Heat curves are defined over grid indices 1--50; their temperature scale is
+provided by the saved node mapping.
+The seasonal term has 184 day-of-year nodes; the shared heat term has 50 nodes;
+the five zone curves have 250 nodes in total. Along with 309 ZIP effects and
+26 fixed coefficients, these give 819 structural latent coordinates before
+constraints and derived observation predictors.
+
+The intrinsic RW2 has rank deficiency two \cite{inla-rw2}: constants and linear
+trends have zero second differences. The project uses sum-to-zero constraints
+and no additional constraint to remove linear heat trends. Thus RW2 precision
+controls bending; it does not itself shrink all possible straight-line heat
+responses to zero. Complete contrasts include the trends retained by the fit.
+The description ``shared curve plus zone deviation'' also does not impose a
+pointwise sum of zero across zones; the priors and data govern that decomposition.
+The saved fit has seven independent constraint rows, consistent with one
+centering constraint for the seasonal curve, one for the shared heat curve, and
+one for each of five zone curves. A sum-to-zero constraint removes an arbitrary
+level, while a centered straight line still has zero RW2 penalty. Thus a small
+estimated curvature SD should not be read as evidence of a flat total heat
+effect. The allocation of linear behavior between shared and zone curves also
+deserves care; total curves and complete contrasts are the quantities that
+directly enter fitted rates.
+
+\subsection{Correlated climate-zone deviations}
+Write $G$ as a $50\times5$ matrix with column $z$ equal to $\mathbf g_z$.
+The grouped latent structure combines the scaled heat RW2 with
+\begin{equation}
+ R(\rho)=(1-\rho)I_5+\rho\mathbf1\mathbf1^\top,
+ \qquad -\tfrac14<\rho<1.
+\end{equation}
+On the penalized subspace, the corresponding precision structure is
+$\tau_g\{R(\rho)^{-1}\otimes Q_*\}$ for zone-major vectorization of $G$,
+with the fitted constraints applied. Equivalently, its intrinsic covariance
+description uses $\tau_g^{-1}\{R(\rho)\otimes Q_*^{+}\}$ on that subspace;
+the generalized inverse does not assign a proper prior to the remaining
+linear null directions. Every zone pair shares the same correlation parameter,
+and all zone deviations share one curvature precision. Zone distances or
+adjacency do not enter this exchangeable structure.
+For example, a negative $\rho$ describes negatively associated zone deviations
+in the penalized curve directions. It is not a negative heat effect, and it
+does not imply a negative correlation between the observed counts. The
+eigenvalues of $R$ are $1-\rho$ (multiplicity four) and $1+4\rho$ (multiplicity
+one), which explains the positive-definiteness range $(-1/4,1)$.
+
+\section{Prior distributions}
+\subsection{Fixed effects and precision parameters}
+The 25 non-intercept fixed coefficients have independent
+$\Normal(0,1000)$ priors, where 1000 is the variance. The overall intercept
+has a flat prior. These are the explicit \code{control.fixed} settings.
+The normal prior has SD $\sqrt{1000}\approx31.6$ on the log-rate scale.
+It is extremely broad in multiplicative rate units. The retained precision
+sensitivity analysis does not test alternative fixed-effect priors, so it
+does not substitute for a prior-predictive check of plausible rates.
+
+For each $j\in\{s,f,g,u\}$, define $\sigma_j=\tau_j^{-1/2}$.
+The baseline PC precision prior has
+\begin{equation}
+ \Prob(\sigma_j>U)=a,\quad U=1,\ a=0.01,
+ \qquad \sigma_j\sim\operatorname{Exp}(\ell),\quad
+ \ell=-\log(a)/U.
+\end{equation}
+The induced precision density is
+\begin{equation}
+ p(\tau_j)=\frac{\ell}{2}\tau_j^{-3/2}
+ \exp(-\ell\tau_j^{-1/2}),\qquad \tau_j>0.
+\end{equation}
+The tail calibration follows the INLA interface \cite{inla-pcprec}.
+For iid ZIP effects, $\sigma_u$ is the actual conditional SD. For scaled RW2
+terms it parameterizes penalized curve variation, subject to the intrinsic
+null-space qualification above. These are priors on random-effect precisions,
+not PC priors on individual fixed coefficients.
+
+\subsection{Custom exchangeable-correlation prior}
+For general $K$ exchangeable groups,
+\begin{align}
+ \det R_K(\rho)&=(1-\rho)^{K-1}\{1+(K-1)\rho\},\\
+ d(\rho)&=\sqrt{-(K-1)\log(1-\rho)-\log\{1+(K-1)\rho\}}.
+\end{align}
+The code uses this determinant distance from independence, in the PC-prior
+construction associated with correlation models \cite{ventrucci}. Its
+\emph{project-specific two-sided extension} assigns probability $1/2$ to each
+sign of $\rho$ and uses an exponential distance on each branch:
+\begin{equation}
+ p(\rho)=\frac{\ell_\rho}{2}\exp\{-\ell_\rho d(\rho)\}
+ |d'(\rho)|,\qquad
+ \ell_\rho=\frac{-\log(2\times0.1)}{d(0.5)}.
+\end{equation}
+This gives $\Prob(\rho>0.5)=0.1$, with $K=5$ and full support $(-0.25,1)$.
+Equal probability on the two signs does not imply a density symmetric in
+$\rho$, because the valid branches have different lengths.
+
+INLA receives a log-density table on
+\begin{equation}
+ \vartheta=\log\frac{1+(K-1)\rho}{1-\rho},\qquad
+ \rho=\frac{e^{\vartheta}-1}{e^{\vartheta}+K-1}.
+\end{equation}
+The tabulated density includes $|d\rho/d\vartheta|$; omitting that Jacobian
+would change the prior. The implementation checks normalization, the calibrated
+tail probability, interpolation mass, and agreement with a native two-group
+INLA benchmark. The equal-sign extension is a project modeling choice, not a
+claim that the cited article establishes this exact five-zone implementation.
+
+For clarity, the internal-scale log density can be written without a separate
+numerical change of variables. Define
+\begin{align}
+ D(\vartheta)&=K\log(e^\vartheta+K-1)-\vartheta-K\log K,\\
+ D'(\vartheta)&=\frac{Ke^\vartheta}{e^\vartheta+K-1}-1.
+\end{align}
+Then, away from $\vartheta=0$,
+\begin{equation}
+ \log p(\vartheta)=\log(\ell_\rho/2)-\ell_\rho\sqrt{D(\vartheta)}
+ +\log\left\{\frac{|D'(\vartheta)|}{2\sqrt{D(\vartheta)}}\right\}.
+\end{equation}
+The apparent $0/0$ at independence is removable: the final ratio tends to
+$\sqrt{(K-1)/(2K)}$. The code uses a Taylor expansion near zero and stable
+log-sum calculations in the tails. For $K=5$, $\ell_\rho\approx1.243940$;
+the saved table spans $[-300,120]$ in $\vartheta$, with finer spacing near
+zero. The saved normalization is 0.99999999977 and its calibrated positive
+tail is 0.099999999999. These finite numerical checks establish that the
+tabulated implementation represents the stated prior to the tested precision;
+they do not establish that this prior is the best scientific choice.
+
+\subsection{Negative-binomial size}
+The code specifies \code{prior="pc.mgamma", param=7} for log size.
+One interpretation uses the gamma--Poisson representation
+\begin{equation}
+ V_{it}\sim\operatorname{Gamma}(r,r),\qquad
+ Y_{it}\mid V_{it}\sim\operatorname{Poisson}(M_{it}V_{it}),
+\end{equation}
+with shape--rate parameters, so that $\E V_{it}=1$ and $\Var V_{it}=1/r$.
+INLA defines \code{pc.mgamma} on $-\log(a)=\log r$ for a mean-one gamma
+distribution with variance $a=1/r$, using base $a=0$ \cite{inla-pcgamma}.
+The setting 7 is the prior's rate parameter; it is not a gamma shape for $r$.
+Its base is the Poisson limit.
+
+The gamma multiplier in this representation is independent for each ZIP-day.
+It supplies extra conditional count variance. Dependence between different
+ZIP-days instead comes from the shared latent effects. NB overdispersion
+therefore does not, by itself, model lagged heat effects or a serial residual
+process.
+
+\section{Posterior inference and reported effects}
+\subsection{The posterior being approximated}
+Write $\mathbf b$ for the structural latent field and
+$\boldsymbol\theta=(r,\tau_s,\tau_f,\tau_g,\tau_u,\rho)$ for the six
+hyperparameters on their scientific scales. The hierarchical model targets
+\begin{equation}
+ p(\mathbf b,\boldsymbol\theta\mid\mathbf Y)
+ \ \propto\ %
+ \prod_{(i,t)\in\mathcal O}p(Y_{it}\mid N_{it}e^{\eta_{it}},r)
+ \ p(\mathbf b\mid\boldsymbol\theta)\,p(\boldsymbol\theta),
+ \label{eq:posterior}
+\end{equation}
+with the fitted linear constraints imposed. Fixed coefficients, random-effect
+fields, and their stated hyperpriors form the prior factors. Intrinsic RW2
+terms are interpreted with their constraints and remaining unpenalized trend
+directions; they are not ordinary full-rank multivariate normals. INLA carries
+the relevant precision normalization factors when integrating hyperparameters.
+
+For one observed row, the log likelihood is
+\begin{align}
+ \log p(y\mid M,r)={}&\log\Gamma(y+r)-\log\Gamma(r)-\log\Gamma(y+1)\nonumber\\
+ &+r\log r+y\log M-(r+y)\log(r+M).
+\end{align}
+The response in this likelihood is the single reconstructed dataset, not the
+original suppressed string. Cluster labels, heat measurements, population,
+zone assignments, and reconstructed counts are treated as known inputs.
+
+\subsection{INLA approximation and joint draws}
+The latent field consists of fixed coefficients, seasonal and heat-curve values,
+and ZIP effects. INLA approximates their posterior marginals while integrating
+over the hyperparameters. Schematically, for latent coordinate $b_j$ and
+hyperparameters $\boldsymbol\theta$,
+\begin{equation}
+ p(b_j\mid\mathbf Y)=\int p(b_j\mid\boldsymbol\theta,\mathbf Y)
+ p(\boldsymbol\theta\mid\mathbf Y)\,d\boldsymbol\theta,
+\end{equation}
+with numerical and Laplace approximations supplied by INLA. The baseline saves
+posterior configurations for joint sampling. A zero mode-status code and finite
+summaries are checked, but do not by themselves establish statistical adequacy.
+
+For nonlinear excess-rate functions, the workflow uses 2,000 joint approximate
+posterior draws, rather than drawing each marginal independently. The sampler
+retains covariance among the predictor, curves, and other sampled components.
+Its Matrix/CHOLMOD backend conditions Gaussian draws on saved constraints.
+For a stabilized covariance $C$ and constraint $A\mathbf b=\mathbf e$, its
+conditioning step has the form
+\begin{equation}
+ \mathbf b_{\rm constrained}=\mathbf b+
+ CA^\top(ACA^\top)^{-1}(\mathbf e-A\mathbf b).
+\end{equation}
+Saved INLA conditional variances are used to validate this backend. Draws are
+checkpointed and sampled in batches with seed 20260910. This documents the
+approximate posterior represented by the saved fit, not an exact MCMC posterior.
+The active output workflow requests batches of at most 250 draws and restarts
+the worker after at most 250 draws to bound memory. These are computational
+choices; the estimand remains the posterior function in
+equation~\eqref{eq:excess}. The saved validation compared conditional variances
+at three INLA configurations and found a maximum relative error of
+$8.63\times10^{-9}$. This is a finite backend check, not a complete calibration
+test for every posterior functional.
+
+\subsection{One-SD acute-heat IRR}
+Let $F_z(x)=f_{q(x)}+g_{z,q(x)}$ for assigned zones, and
+$F_{\varnothing}(x)=f_{q(x)}$ otherwise. The primary contrast is
+\begin{equation}
+ L_z=F_z(1)-F_z(0),\qquad \IRR_{z,1\mathrm{SD}}=\exp(L_z),\qquad
+ p_z=\Prob(L_z>0\mid\mathbf Y).
+\end{equation}
+The intended endpoints are the ZIP mean heat and one county-wide SD above it.
+With nearest-node evaluation, the actual standardized endpoints are
+approximately 0.016115 and 1.011866. Thus the evaluated step is approximately
+0.99575 SD, and the starting node is slightly above zero. The project retains
+the conventional ``one-SD'' label for this grid approximation.
+
+$L_z$ is a linear combination of the latent curve nodes. Its INLA marginal
+provides the median, 2.5th and 97.5th percentiles, and $p_z$. Exponentiating those
+quantiles gives the IRR median and equal-tail 95\% credible interval.
+The table contains 42 observed cluster--zone combinations, including missing
+zone cases. These are not 42 independently estimated heat-response curves;
+combinations in the same zone have identical contrast definitions.
+For a known zone, the coefficient vector has weight $-1$ at node 28 and $+1$
+at node 35 in the shared curve, with the same weights in that zone's block of
+the deviation field. All other coefficients have weight zero. For an unknown
+zone, only the shared weights are used. This construction retains posterior
+covariance between shared and zone effects. Adding marginal variances as if
+those effects were independent would generally give a different interval.
+
+For any two heat levels $a,b$ evaluated in one ZIP on the same date and with
+the remaining covariates held fixed,
+\begin{equation}
+ \frac{N_{it}\exp\{B_{it}+F_{z(i)}(b)\}}
+      {N_{it}\exp\{B_{it}+F_{z(i)}(a)\}}
+ =\exp\{F_{z(i)}(b)-F_{z(i)}(a)\},
+\end{equation}
+where $B_{it}$ contains all predictor terms other than acute heat. This
+cancellation explains why population and cluster intercepts do not appear in
+the within-ZIP heat IRR. A nonlinear curve also means that an increase from
+$x=0$ to $x=1$ need not have the same IRR as an increase from $x=1$ to $x=2$.
+
+Baseline cluster summaries are different: they report
+$\exp\{\E(\gamma_k\mid\mathbf Y)\}$ with exponentiated coefficient quantiles
+and reference value 1 for cluster 6. An exponentiated mean log coefficient is
+not the posterior mean of its exponential and need not equal its posterior
+median. These summaries should not be substituted for the heat IRRs.
+
+\subsection{Signed cluster-average excess rates}
+For cluster $k$ and month $m$, the reference is the unweighted observed mean
+standardized heat over usable ZIP-days in that cluster-month:
+\begin{equation}
+ Z^*_{km}=\frac{1}{n_{km}}\sum_{(i,t)\in\mathcal O_{km}}Z_{it},\qquad
+ x^*_{it}=Z^*_{k(i),m(t)}-c_i.\label{eq:reference}
+\end{equation}
+The chronic-heat term $c_i$ remains at its fitted value. Only the acute-heat
+curve contribution is changed. For posterior draw $b$, define
+\begin{align}
+ \Delta_{it}^{(b)}&=F_{z(i)}^{(b)}(x_{it})-F_{z(i)}^{(b)}(x^*_{it}),\\
+ \eta_{it}^{*(b)}&=\eta_{it}^{(b)}-\Delta_{it}^{(b)},\\
+ A_{it}^{(b)}&=10^4\left[\exp\{\eta_{it}^{(b)}\}
+ -\exp\{\eta_{it}^{*(b)}\}\right]\nonumber\\
+ &=10^4\exp\{\eta_{it}^{(b)}\}\left[1-\exp\{-\Delta_{it}^{(b)}\}\right],\\
+ A_k^{(b)}&=\frac{1}{n_k}\sum_{(i,t)\in\mathcal O_k}A_{it}^{(b)}.
+ \label{eq:excess}
+\end{align}
+The implementation uses \code{expm1} for numerical accuracy when $\Delta$ is
+small. All curve arguments use the same nearest-node mapping as the fitted
+model. It retains positive and negative contributions, rather than counting
+only days hotter than a threshold.
+
+The result is an equally weighted mean rate difference, in visits per 10,000
+residents per day. Its summaries are the draw mean, empirical 95\% interval,
+and $\widehat p_k=2000^{-1}\sum_b\mathbf1\{A_k^{(b)}>0\}$.
+At $p=0.5$, the binomial Monte Carlo standard error from 2,000 independent
+indicators is approximately 0.0112; probabilities reported as 0 or 1 are finite
+sample proportions, not proof of posterior impossibility or certainty.
+
+This estimand is not a total number of visits. A count-scale contrast would
+instead multiply each rate difference by $N_{it}$ before summing. It is also
+not automatically causal: replacing observed heat with the cluster-month mean
+does not establish exchangeability, absence of unmeasured confounding, or
+feasibility of an intervention that changes heat alone.
+The uncertainty interval for $A_k$ concerns a contrast of \emph{expected rates}.
+No new NB outcome is drawn for each counterfactual prediction, so it is not a
+prediction interval for realized future visits. Also,
+$F_z(\E X)$ generally differs from $\E\{F_z(X)\}$; averaging heat first and
+then applying a nonlinear response does not preserve the average fitted rate.
+A nonzero signed contrast can therefore occur even when the reference is the
+cluster-month mean heat. Its sign is not a simple test that observed heat was
+above an average threshold.
+
+\section{Model comparison, sensitivity, and simulations}
+\subsection{Matched Poisson comparison}
+\file{comparison_functions.R} fits a Poisson likelihood with the same rows,
+population exposures, fixed design, ZIP effect, heat and seasonal terms, and
+common priors. It reuses the saved NB baseline. Smaller DIC and WAIC are
+preferred within this comparison.
+
+Both criteria combine model fit with a complexity adjustment. With
+$D(\mathbf b,\boldsymbol\theta)=-2\sum_{it}\log p(Y_{it}\mid\mathbf b,
+\boldsymbol\theta)$, DIC is commonly expressed as $\bar D+p_D$, where
+$\bar D$ is posterior mean deviance and $p_D$ is an effective parameter count.
+The project reports INLA's returned DIC rather than reconstructing it from
+posterior point summaries. A standard expression for WAIC is
+\begin{align}
+ \mathrm{lppd}&=\sum_{it}\log\E\{p(Y_{it}\mid\mathbf b,
+ \boldsymbol\theta)\mid\mathbf Y\},\\
+ p_{\rm WAIC}&=\sum_{it}\Var\{\log p(Y_{it}\mid\mathbf b,
+ \boldsymbol\theta)\mid\mathbf Y\},\\
+ \mathrm{WAIC}&=-2(\mathrm{lppd}-p_{\rm WAIC}).
+\end{align}
+These formulas explain the fit--complexity tradeoff; numerical values below
+are the saved INLA outputs. The unit of the pointwise likelihood is a ZIP-day.
+Neither criterion here is a separately conducted temporal or geographic
+holdout experiment.
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Likelihood & DIC & WAIC & Plug-in zeros (\%) \\
+\midrule
+Negative binomial & 65,217.11 & 65,260.35 & 86.98 \\
+Poisson & 91,419.61 & 94,386.62 & 74.15 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Observed zeros are 47,892 of 54,910 observations (87.22\%). The NB size posterior
+mean is 0.10323, with 95\% interval 0.09957--0.10720. The ZIP log-rate SD has
+posterior mean 0.2783 and interval 0.2351--0.3233, obtained by transforming the
+precision marginal, not simply inverting its posterior mean.
+
+For fitted rate mean $\widehat\lambda_{it}$ and mean size $\widehat r$, the
+reported zero calculations use
+\begin{equation}
+ \widehat M_{it}=N_{it}\widehat\lambda_{it},\qquad
+ \widehat P_0^{\rm Pois}=e^{-\widehat M_{it}},\qquad
+ \widehat P_0^{\rm NB}=\left(\frac{\widehat r}{\widehat r+\widehat M_{it}}\right)^{\widehat r}.
+\end{equation}
+They are in-sample plug-in diagnostics. A fully integrated posterior-predictive
+zero probability would average the nonlinear zero probability over posterior
+draws. These results favor NB over this matched Poisson specification; they do
+not establish that all remaining spatial, temporal, or count-distribution
+features are captured. Neither candidate is a separate zero-inflated model.
+
+\subsection{Joint precision-prior sensitivity}
+The retained scenarios vary all four precision priors together. Data, offsets,
+fixed design, correlation prior, and NB-size prior stay at baseline.
+\begin{center}
+\small
+\begin{tabular}{lrrr}
+\toprule
+Scenario & WAIC & Max. IRR change (\%) & Max. probability change (pp) \\
+\midrule
+PC: $\Prob(\sigma>1)=0.01$ & 65,260.35 & 0 & 0 \\
+PC: $\Prob(\sigma>0.5)=0.01$ & 65,260.56 & 1.86 & 3.12 \\
+PC: $\Prob(\sigma>2)=0.01$ & 65,260.83 & 1.13 & 1.68 \\
+Gamma precision comparator & 65,259.79 & 6.55 & 10.26 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The comparator is $\tau_j\sim\operatorname{Gamma}(1,0.00005)$ in shape--rate
+form. IRR changes are maximum absolute relative median changes against baseline
+across the 42 contrast rows; probability changes are absolute percentage-point
+changes. No alternative changes which 95\% heat-IRR intervals exclude 1.
+These checks use fit marginals and generate no new excess-rate draws.
+
+They do not separately identify which precision drives a change. Correlation,
+NB dispersion, reconstruction, and cluster-assignment uncertainty are not varied.
+Earlier fixed-coefficient-prior checks used a different model with linear heat
+slopes; they do not directly validate the current 26-coefficient specification.
+
+\subsection{Simulation workflows}
+Both retained simulation versions preserve the LA design, grid, offsets, and
+current NB fitting structure and default to five replicates.
+
+\textbf{Random RW2 truths.} The generator constructs $Q_0=D_2^\top D_2$,
+retains positive eigenpairs $(\lambda_j,\mathbf v_j)$, and generates
+\begin{equation}
+ \mathbf h=\frac{\sigma}{\sqrt{c}}
+ \sum_{j:\lambda_j>\epsilon}\lambda_j^{-1/2}\mathbf v_j\xi_j,
+ \quad \xi_j\sim\Normal(0,1),\quad
+ c=\exp\!\left\{\frac1J\sum_{v=1}^{J}\log[(Q_0^+)_{vv}]\right\}.
+\end{equation}
+The eigenvalue cutoff is $10^{-10}$ times the largest eigenvalue. This generates
+the scaled penalized component and sets constant and linear null components
+to zero. It does not sample a proper prior over arbitrary RW2 linear trends.
+Component SDs are exponential with rate $-\log(0.01)$; zone curves are mixed
+using a Cholesky factor of an exchangeable correlation matrix whose $\rho$ is
+drawn from the same custom prior table. Fixed effects use prescribed values,
+ZIP effects are iid, and counts use NB size 0.5. The intercept targets a
+full-season-equivalent rate of 14.9 per 10,000 over the retained person-days:
+\begin{equation}
+ T^*=\frac{14.9}{10^4\times184}\sum_{(i,t)\in\mathcal O}N_{it},\qquad
+ \alpha^*=\log\frac{T^*}{\sum_{(i,t)\in\mathcal O}N_{it}e^{\eta_{it}^{(-\alpha)}}}.
+\end{equation}
+The cluster multipliers in this generator use an artificial index-based score;
+they are not estimated relationships between the empirical vulnerability score
+and ED risk. Replicate seeds are $2000+b$.
+
+\textbf{Empirically informed truths.} This version fixes coefficients, curves,
+ZIP effects, and NB size at posterior means from the saved main fit, constructs
+the resulting predictor, and simulates fresh NB counts. It tests recovery under
+that fitted surface; it does not draw new generating parameters from their
+posterior and does not test an independent data-generating mechanism.
+
+For curve-node estimates $\widehat h_{bv}$ and generating values $h_{bv}$,
+reported bias and RMSE summarize $e_{bv}=\widehat h_{bv}-h_{bv}$:
+\begin{equation}
+ \operatorname{Bias}=\frac1{BJ}\sum_{b,v}e_{bv},\qquad
+ \operatorname{RMSE}=\sqrt{\frac1{BJ}\sum_{b,v}e_{bv}^2}.
+\end{equation}
+Five replicates provide a descriptive recovery check, not a precise calibration
+study. The individual-curve reports omit interval coverage. Signed nodewise bias can
+cancel, especially for centered curves, so a near-zero aggregate bias should
+be read alongside RMSE and the curve plots. Component recovery and recovery of
+their combined heat-response contrasts are distinct questions.
+
+The retained numerical results illustrate that distinction:
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Generating version & Seasonal RMSE & Shared-heat RMSE & Zone-deviation RMSE \\
+\midrule
+Random RW2 & 0.0755 & 0.8640 & 0.8275 \\
+Empirically informed & 0.1151 & 1.0376 & 1.0381 \\
+\bottomrule
+\end{tabular}
+\end{center}
+All entries are on the log-rate component scale and summarize five replicates.
+The corresponding aggregate signed biases have absolute value below
+$9\times10^{-6}$. Because fitted and generating curves are centered, averaging
+nodewise signed errors can be almost mechanically zero despite substantial
+curve discrepancies. The approximately 1.04 log-unit component RMSE in the
+empirically informed runs should therefore be investigated, rather than
+described as accurate component recovery based on bias alone. Complete heat
+IRR recovery is now evaluated separately below. Recovery of $f+g_z$ over its
+whole domain and of the signed excess-rate estimand remains a useful additional
+check. Those targets can behave differently from the separate components.
+
+\paragraph{Complete one-SD heat IRR recovery.}
+Both repeated simulation versions also evaluate the main analysis's complete
+heat contrast, using the same grid endpoints and INLA linear-combination
+marginals. For replicate $b$ and climate zone $z$, the known generating target is
+\begin{equation}
+ L^{\rm true}_{bz}=f_b(1)-f_b(0)+g_{bz}(1)-g_{bz}(0),\qquad
+ R^{\rm true}_{bz}=\exp(L^{\rm true}_{bz}),
+\end{equation}
+with the zone term omitted for unassigned ZIPs. All arguments use the saved
+nearest-node mapping. The scripts retain the posterior median $\widehat R_{bz}$
+and the 95\% equal-tail interval $[\ell_{bz},u_{bz}]$ from the fitted contrast
+marginal. They evaluate each of the five zones and the shared-only response
+once per replicate, giving 30 distinct evaluations per version at the default
+five replicates. They do not count identical SES-by-zone contrasts as
+independent heat responses.
+
+Define $e_{bz}=\log\widehat R_{bz}-L^{\rm true}_{bz}$. For each response, the
+reported log-IRR bias, RMSE, relative error, and interval inclusion are
+\begin{align}
+ \mathrm{Bias}_z&=B^{-1}\sum_{b=1}^B e_{bz},&
+ \mathrm{RMSE}_z&=\sqrt{B^{-1}\sum_{b=1}^B e_{bz}^2},\\
+ \mathrm{RE}_{bz}&=100\{\widehat R_{bz}/R^{\rm true}_{bz}-1\},&
+ \widehat C_z&=B^{-1}\sum_{b=1}^B
+   \mathbf1\{\ell_{bz}\le R^{\rm true}_{bz}\le u_{bz}\}.
+\end{align}
+The outputs also give bias and RMSE on the IRR scale, median absolute relative
+error, and mean interval width. With $B=5$, observed coverage can change only
+in steps of 0.2, so it is a descriptive check rather than precise evidence of
+95\% calibration.
+
+The implementation is shared in
+\file{LA_simulated_ed/irr_recovery_functions.R}. Reports and comparison plots
+are saved under \file{irr_recovery/} within each simulation version's results
+folder. Existing synthetic datasets are reused; curve-only caches lack joint
+contrast uncertainty and require a first refit with the requested linear
+combinations. New compact caches record data, truth, model, prior, source-code,
+and INLA-version signatures. The same fits supply the updated individual-curve
+summaries. An analytic benchmark checks known linear responses, cancellation
+of constant levels, zone-column alignment, and the shared-only case.
+The separate \file{LA_simulated_ed/plot_irr_recovery.R} script renders comparison
+figures from the saved CSVs without refitting.
+
+The repeated workflows simulate complete NB counts; they do not suppress
+those counts and rerun the reconstruction stage. They therefore do not test
+whether the observed-data suppression and daily allocation procedure preserves
+a known heat response. They also do not yet assess repeated recovery of the
+signed excess-rate estimand. The separate single-dataset helper
+\file{LA_simulated_ed/simulated_analysis.R} retains its own IRR recovery outputs.
+
+\section{Maps and interpretation limits}\label{sec:issues}
+The current map script exports heat IRRs, posterior probabilities that the
+one-SD IRR exceeds 1, and probabilities that the signed cluster-average excess
+rate exceeds zero. Forest plots provide the associated point and interval
+summaries. The IRR display scale is fixed at 1--2 with endpoint color clipping;
+numeric estimates are retained. Probability palettes span 0--100\% with midpoint
+50\%. Missing-result areas are gray and hatched. Map PNGs use a 10-by-8-inch
+canvas at 300 dpi, with matching PDFs.
+
+The following items distinguish data limitations, modeling choices, and
+specific reproducibility defects. A data limitation does not itself show that
+the analysis is incorrect; it defines what the available information can
+support and what needs sensitivity assessment.
+\begin{enumerate}
+ \item \textbf{Suppression and conditional reconstruction uncertainty.} Unknown
+ positive magnitudes are inherent to suppression. In these inputs, 7,012
+ suppressed cells plus six
+ positive overrides account for all 7,018 nonzero rows. The likelihood conditions
+ on their selected allocation, while the daily suppression flags retain
+ information about occurrence under the positive-suppression convention.
+ The methodological question is sensitivity to the allocation and its omitted
+ uncertainty. Repeated feasible allocations, followed by
+ refitting, are a priority sensitivity check; a verified suppression likelihood
+ would offer a fuller treatment. The seven upstream overrides additionally
+ assume the smallest positive monthly total and random dates despite all-zero
+ released daily records.
+ \item \textbf{Conditional cluster uncertainty.} The ED model treats one selected
+ clustering as fixed. It does not propagate posterior partition uncertainty or
+ ACS estimation uncertainty.
+ \item \textbf{Restricted SES effect modification.} Clusters have different
+ baseline coefficients but identical heat IRRs within a zone. Cluster maps
+ should not be described as estimating unrestricted SES-specific heat sensitivity.
+ If such sensitivity is the scientific target, it requires additional interaction
+ structure and evaluation of whether the data support it.
+ \item \textbf{Exposure and geography assumptions.} Missing heat is excluded and
+ scaling uses retained days; bias from nonrandom missingness is not assessed.
+ Missing climate zones receive the shared curve only. Direct ZIP--ZCTA identifier
+ matching and intersecting-ZCTA selection add geographic assumptions.
+ Coverage is highly uneven: ZIP 90822 has usable heat on only 16 of 184 days,
+ whereas some ZIPs are nearly complete. The exclusion mechanism and its
+ consequences for ZIP means and reference heat need assessment.
+ \item \textbf{Temporal and spatial adequacy.} A shared seasonal smooth and iid
+ ZIP intercepts do not represent every serial or spatial dependence pattern.
+ The current model uses contemporaneous heat only. Lag effects and residual
+ dependence need separate assessment if relevant to the scientific target.
+ \item \textbf{Rate and causal interpretation.} Equation~\eqref{eq:excess} is a
+ signed average rate contrast against an observed cluster-month mean. It is
+ neither a population-weighted visit total nor an identified causal effect.
+ \item \textbf{Limited robustness evidence.} Precision sensitivity covers one
+ joint prior family change. Plug-in zeros and DIC/WAIC are not independent
+ predictive validation; the five-replicate simulations do not establish broad
+ frequentist coverage or external transportability.
+ The sizable component-recovery RMSE and near-zero centered bias should be
+ reported together. Blocked date holdouts, ZIP holdouts when geographic
+ prediction is intended, and posterior-predictive checks of count bins,
+ seasonal patterns, and residual dependence would test additional targets.
+ \item \textbf{Intrinsic trends and component interpretation.} Sum-to-zero
+ constraints leave RW2 linear trends unpenalized. Shared and zone components
+ are not forced to average to zero across zones. Inspect their combined curves
+ and full contrasts, and evaluate sensitivity to alternative identifying
+ constraints or trend parameterizations before interpreting the components
+ separately. This is a structural modeling concern, not evidence here that
+ the saved posterior is numerically singular.
+ \item \textbf{Incomplete prior assessment.} Retained sensitivity changes four
+ precision priors jointly. It does not separately assess correlation, NB size,
+ fixed-coefficient priors, grid resolution, or the reconstruction. Very broad
+ fixed priors and the custom two-sided correlation prior warrant scientific
+ calibration; a normalized density is not such a calibration.
+ \item \textbf{Clustering reproducibility and diagnostics.} The earlier omission
+ of PReMiuM's separate sampler seed was corrected on December 3, 2026 for future
+ runs. The saved runs predate that fix. The comparison loop still has a one-run
+ edge case. Preserve package settings and sampler seeds, and examine chain
+ diagnostics: high dissimilarity correlations alone do not establish adequate
+ mixing.
+ \item \textbf{Provenance and denominators.} Resolve the meaning of
+ \code{D2Dx1}, the status of the files named \code{Dummy}, the origin of the
+ climate zones and heat units, and the population year and geographic basis.
+ The ED and ACS population values differ for every modeled ZIP. This difference
+ is a verification requirement, not by itself proof of an incorrect offset.
+\end{enumerate}
+
+These findings do not assert the direction or size of resulting bias. In
+particular, the observed count reconstruction and model restrictions can be
+established directly, while their inferential consequences require the
+additional sensitivity or validation analyses described above.
+
+\section{Reproducibility and source guide}
+This document uses project source, shared inputs, saved summaries and validation
+reports, plus a read-only input inspection on December 3, 2026. The IRR extension
+refits the retained synthetic datasets; the real-data clustering, count
+reconstruction, fitted model, and posterior draws are retained.
+The recorded environment is R 4.4.3 and INLA 26.6.7. INLA warns that its package
+was built under R 4.5.3; future reproduction should use a compatible pinned
+environment. Packages are supplied locally. Original clustering defaults also
+depend on the PReMiuM version.
+
+The baseline reads preserved design information from
+\file{Los_Angeles_discrete_none/heat_model_layout.rds} and curve mappings from
+\file{Los_Angeles_discrete_none/heat_grid.rds}. The former contains no visit
+counts; those are loaded from the reconstructed daily input. Saved signatures
+check rows, data, priors, offsets, source files, and model configuration before
+reusing results. The saved grid's legacy reference metadata is updated to the
+cluster-month reference inside the current fitting entry point; the baseline's
+effective metadata governs excess-rate calculations.
+
+Run from the project root, using an R installation with the required packages:
+\begin{samepage}
+\begin{verbatim}
+Rscript --vanilla hri_ed_analysis.R --preflight
+Rscript --vanilla hri_ed_analysis.R
+Rscript --vanilla hri_ed_analysis.R --validate-only
+Rscript --vanilla hri_ed_analysis.R --sensitivity
+Rscript --vanilla hri_ed_analysis.R --likelihood-comparison
+\end{verbatim}
+\end{samepage}
+The full workflow reuses compatible saved results; \code{--fit-only} and
+\code{--outputs-only} select those stages. Reconstruction and clustering are
+separate upstream actions, not implicit parts of a map redraw.
+
+The likelihood-comparison workflow protects hashes of all files under
+\file{methods/}, so documentation edits can invalidate its saved protection
+snapshot. A deliberate rerun can use a fresh directory through
+\code{run_likelihood_comparison(output_dir=...)}. Existing snapshots were retained.
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.33\linewidth}>{\raggedright\arraybackslash}p{0.59\linewidth}}
+\toprule
+Source & Role \\
+\midrule
+\endhead
+\file{create_cluster.R} & ACS variables, quartile bins, mixture clustering, labels. \\
+\file{suppressed_data.R} & Initial draws, monthly allocation, final count checks. \\
+\file{shared_functions.R} & Heat preparation, vulnerability score, contrast weights, sampling backend. \\
+\file{hri_ed_analysis.R} & Current model formula, priors, baseline fit, validation. \\
+\file{cluster_ar.R} & Cluster-month heat reference and signed excess-rate draws. \\
+\file{comparison_functions.R} & Precision sensitivity and matched Poisson comparison. \\
+\file{acute_heat_irr_maps.R} & Current map and forest-plot exports. \\
+\file{LA_simulated_ed/} & Random and empirically informed simulation workflows. \\
+\file{prior_sensitivity_nb/} & Retained precision-prior comparison outputs. \\
+\bottomrule
+\end{longtable}
+
+The baseline's \file{validation.txt} records passing checks of priors, provenance,
+counts, design, offsets, 42 contrasts, sampling variances, and 2,000 draws per
+cluster. These establish implementation consistency, rather than model adequacy.
+
+\clearpage
+\appendix
+\section{Exact ACS indicator construction}\label{app:acs}
+Let $E_T(j)$ denote the 2018 ACS five-year estimate for table $T$, cell $j$;
+for example, $E_{\rm B03002}(003)$ is variable \code{B03002_003E}.
+Define $S_T(a{:}b)=\sum_{j=a}^b E_T(j)$ and
+$S_T(A)=\sum_{j\in A}E_T(j)$ for an explicit cell set $A$. Leading zeros
+in the cell numbers are omitted in mathematical sums. The formulas below
+transcribe \file{create_cluster.R}; they use point estimates, not margins of
+error, and are formed before rank binning.
+
+\begingroup
+\small
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.25\linewidth}>{\raggedright\arraybackslash}p{0.67\linewidth}}
+\toprule
+Indicator & Implemented numerator and denominator \\
+\midrule
+\endhead
+White, non-Hispanic & $E_{\rm B03002}(003)/E_{\rm B03002}(001)$ \\
+Black, non-Hispanic & $E_{\rm B03002}(004)/E_{\rm B03002}(001)$ \\
+Asian, non-Hispanic & $E_{\rm B03002}(006)/E_{\rm B03002}(001)$ \\
+Hispanic, any race & $E_{\rm B03002}(012)/E_{\rm B03002}(001)$ \\
+Poverty & $E_{\rm B17001}(002)/E_{\rm B17001}(001)$ \\
+Median income & $E_{\rm B19013}(001)$, used directly \\
+Unemployment & $E_{\rm B23025}(005)/E_{\rm B23025}(003)$ \\
+Age 17 and younger & $[S_{\rm B01001}(3{:}6)+S_{\rm B01001}(27{:}30)]/E_{\rm B01001}(001)$ \\
+Age 65 and older & $[S_{\rm B01001}(20{:}25)+S_{\rm B01001}(44{:}49)]/E_{\rm B01001}(001)$ \\
+Older adults alone & $E_{\rm B09021}(023)/E_{\rm B09021}(022)$ \\
+Education below a high-school diploma & $S_{\rm B15003}(2{:}16)/E_{\rm B15003}(001)$ \\
+Uninsured & $S_{\rm B27010}(\{17,33,50,66\})/E_{\rm B27010}(001)$ \\
+English not well or not at all & $S_{\rm B16004}(A_L)/E_{\rm B16004}(001)$, with $A_L$ defined below \\
+Disability & $S_{\rm B18101}(A_D)/E_{\rm B18101}(001)$, with $A_D$ defined below \\
+More than two occupants per room & $[E_{\rm B25014}(007)+E_{\rm B25014}(013)]/E_{\rm B25014}(001)$ \\
+Renter cost burden & $S_{\rm B25106}(\{28,32,36,40,44\})/E_{\rm B25106}(024)$ \\
+Alternative housing & $[E_{\rm B25024}(010)+E_{\rm B25024}(011)]/E_{\rm B25024}(001)$ \\
+No telephone service & $[E_{\rm B25043}(007)+E_{\rm B25043}(016)]/E_{\rm B25043}(001)$ \\
+Housing built before 1980 & $S_{\rm B25034}(7{:}11)/E_{\rm B25034}(001)$ \\
+Selected outdoor industries & $[E_{\rm C24050}(002)+E_{\rm C24050}(003)]/E_{\rm C24050}(001)$ \\
+\bottomrule
+\end{longtable}
+\endgroup
+
+The longer cell sets are
+\begin{align*}
+ A_L=\{&7,8,12,13,17,18,22,23,29,30,34,35,\\
+       &39,40,44,45,51,52,56,57,61,62,66,67\},\\
+ A_D=\{&4,7,10,13,16,19,23,26,29,32,35,38\}.
+\end{align*}
+The education cells end at 12th grade without a diploma and exclude the
+regular diploma cell 017 \cite{acs-education}. The English-proficiency
+numerator includes the ``not well'' and ``not at all'' categories across ages
+and language groups, and omits ``well''; it is a person-level measure, despite
+the code name \code{language_isolation} \cite{acs-language}. The crowding
+numerator includes only the 2.01-or-more categories, so it is narrower than
+a measure that counts all households above one occupant per room
+\cite{acs-crowding}. The renter numerator sums the 30\%-or-more cost categories
+over income groups \cite{acs-rent}.
+
+These distinctions matter when comparing the cluster inputs with an external
+vulnerability index. Similar variable names do not establish identical
+denominators or thresholds. The code also replaces numerical \code{NaN}
+values with missing values before clustering; it does not propagate ACS
+sampling uncertainty through the ratios or quartile boundaries.
+
+\section{Implementation and estimand details}\label{app:implementation}
+\subsection{Current formula and indexing}
+The current fitting formula is the following, with the four identical
+precision-prior specifications abbreviated as \code{precision_hyper}:
+\begingroup
+\small
+\begin{verbatim}
+D2 ~ cluster + chronic_heat + month + day_of_week +
+  f(doy, model = "rw2", scale.model = TRUE, constr = TRUE,
+    hyper = precision_hyper) +
+  f(acute_heat_rw2_shared, model = "rw2", n = 50L,
+    values = seq_len(50L), scale.model = TRUE, constr = TRUE,
+    hyper = precision_hyper) +
+  f(acute_heat_rw2_dev, model = "rw2", n = 50L,
+    values = seq_len(50L), scale.model = TRUE, constr = TRUE,
+    hyper = precision_hyper, group = climate_zone_group,
+    ngroup = 5L, control.group = list(model = "exchangeable",
+      hyper = zone_correlation_hyper)) +
+  f(zip_id, model = "iid", hyper = precision_hyper)
+\end{verbatim}
+\endgroup
+ZIP identifiers are matched to sorted unique ZIP strings. Zone codes are
+matched to the saved ordered levels 20, 22, 28, 29, and 30. In a zone-major
+latent vector, node $j$ in zone index $z$ has position $(z-1)50+j$ within
+the zone-deviation field. A missing-zone row has a missing deviation index;
+its group placeholder is computational only.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{p{0.18\linewidth}X}
+\toprule
+Model term & R representation \\
+\midrule
+$Y_{it}$ & \code{D2}, reconstructed daily count \\
+$N_{it}$ & \code{Population}, passed as \code{E} \\
+$c_i$, $x_{it}$ & \code{chronic_heat}, \code{acute_heat} \\
+$s_t$ & \code{f(doy, model="rw2")} \\
+$f_{q(x)}$ & \code{acute_heat_rw2_shared} index and its RW2 field \\
+$g_{z,q(x)}$ & \code{acute_heat_rw2_dev} index, grouped by zone \\
+$u_i$ & \code{f(zip_id, model="iid")} \\
+$x^*_{it}$ & \code{cluster_heat_reference(data)} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Why joint posterior draws matter}
+For a log-IRR $L=\mathbf w^\top\mathbf b$, a Gaussian conditional covariance
+$\Sigma$ gives $\Var(L)=\mathbf w^\top\Sigma\mathbf w$. In particular,
+the variance of a shared-plus-zone contrast includes the cross-covariance
+between the two fields. The nonlinear excess-rate function additionally
+depends on the joint behavior of the observed predictor and both curve
+evaluations. Independent draws from separate marginals discard these
+dependencies.
+
+For the custom Gaussian backend, let $Q$ be the saved precision, let
+$A\mathbf b=\mathbf e$ be the saved constraints, and put
+$C=(Q+A^\top A)^{-1}$. Conditioning a Gaussian draw using the correction in
+the main text yields conditional covariance
+\begin{equation}
+ C_A=C-CA^\top(ACA^\top)^{-1}AC.
+\end{equation}
+The implementation normalizes constraint rows, factors the stabilized
+precision using CHOLMOD, applies the correction, and checks the resulting
+constraint residual. The $A^\top A$ stabilization adds curvature in constrained
+directions; conditioning fixes those directions again. The saved variance
+comparisons are specific tests of this implementation.
+
+\subsection{Alternative aggregations answer different questions}
+For one posterior draw, write
+$d_{it}=\exp(\eta_{it})-\exp(\eta^*_{it})$ for the difference in per-person
+daily rates. The implemented summary and two alternative summaries are
+\begin{align}
+ A_k^{\rm equal}&=10^4\frac{\sum_{\mathcal O_k}d_{it}}{n_k},
+ &&\text{equal ZIP-day average},\\
+ A_k^{\rm pop}&=10^4\frac{\sum_{\mathcal O_k}N_{it}d_{it}}
+                         {\sum_{\mathcal O_k}N_{it}},
+ &&\text{person-day-weighted rate difference},\\
+ B_k&=\sum_{\mathcal O_k}N_{it}d_{it},
+ &&\text{signed expected visit difference}.
+\end{align}
+Only the first is the project's current excess-rate estimand. Missing heat
+also means these sums cover usable observations, not an automatically
+completed full county-season panel. Posterior intervals for any chosen
+aggregation should be formed by computing that aggregation within each joint
+draw and then summarizing the resulting draws.
+
+\clearpage
+\begingroup
+\small
+\raggedright
+\setlength{\parskip}{0.2em}
+\begin{thebibliography}{99}
+\bibitem{premium}
+Liverani, S., Hastie, D. I., Azizi, L., Papathomas, M., and Richardson, S. (2015).
+PReMiuM: An R Package for Profile Regression Mixture Models Using Dirichlet
+Processes. \emph{Journal of Statistical Software}, 64(7), 1--30.
+\url{https://doi.org/10.18637/jss.v064.i07}.
+
+\bibitem{premium-manual}
+PReMiuM authors. Package manual, postprocessing and optimal clustering.
+\url{https://premium-r-package.readthedocs.io/en/latest/manual/}.
+
+\bibitem{premium-reference}
+PReMiuM authors. Package reference manual, version 3.2.14 (2026),
+\code{profRegr} and \code{calcOptimalClustering}.
+\url{https://cran.r-project.org/web/packages/PReMiuM/PReMiuM.pdf}.
+
+\bibitem{acs-education}
+U.S. Census Bureau. 2018 ACS five-year table B15003: educational attainment.
+\url{https://api.census.gov/data/2018/acs/acs5/groups/B15003.html}.
+
+\bibitem{acs-language}
+U.S. Census Bureau. 2018 ACS five-year table B16004: age, language, and
+English proficiency.
+\url{https://api.census.gov/data/2018/acs/acs5/groups/B16004.html}.
+
+\bibitem{acs-crowding}
+U.S. Census Bureau. 2018 ACS five-year table B25014: tenure by occupants per room.
+\url{https://api.census.gov/data/2018/acs/acs5/groups/B25014.html}.
+
+\bibitem{acs-rent}
+U.S. Census Bureau. 2018 ACS five-year table B25106: housing costs by income
+and tenure.
+\url{https://api.census.gov/data/2018/acs/acs5/groups/B25106.html}.
+
+\bibitem{inla-nb}
+R-INLA authors. Negative binomial likelihood documentation.
+\url{https://inla.r-inla-download.org/r-inla.org/doc/likelihood/nbinomial.pdf}.
+
+\bibitem{inla-rw2}
+R-INLA authors. Random walk model of order 2 (RW2).
+\url{https://inla.r-inla-download.org/r-inla.org/doc/latent/rw2.pdf}.
+
+\bibitem{inla-pcprec}
+R-INLA authors. Utility functions for the PC prior for the precision.
+\url{https://www.r-inla.org/learnmore/docs/reference/pc.prec.html}.
+
+\bibitem{inla-pcgamma}
+R-INLA authors. PC prior for the mean-one gamma distribution.
+\url{https://inla.r-inla-download.org/r-inla.org/doc/prior/pc.gamma.pdf}.
+
+\bibitem{ventrucci}
+Ventrucci, M., Cocchi, D., Burgazzi, G., and Laini, A. (2019).
+PC priors for residual correlation parameters in one-factor mixed models.
+arXiv:1902.08828v2. \url{https://arxiv.org/abs/1902.08828v2}.
+\end{thebibliography}
+\endgroup
+\end{document}

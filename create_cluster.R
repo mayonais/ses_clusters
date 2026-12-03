@@ -237,7 +237,8 @@ n_runs <- n_existing + n_new
 acs_diss_mats <- c(acs_diss_mats, vector("list", n_new))
 
 for (i in (n_existing + 1):(n_existing + n_new)) {
-  set.seed(100 + i)
+  run_seed <- 100L + i
+  set.seed(run_seed)
   output_stem <- paste0("acs_prof_run", i)
 
   prof <- profRegr(
@@ -246,6 +247,7 @@ for (i in (n_existing + 1):(n_existing + n_new)) {
     data = pr_data %>% select(all_of(vars)),
     covNames = vars,
     varSelectType = "None", # Continuous
+    seed = run_seed,
     output = output_stem,
     nBurn = 2000,
     nSweeps = 10000,

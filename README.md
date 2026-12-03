@@ -30,8 +30,9 @@ branch. With seed 1, exactly seven daily counts change from 0 to 1; all other
 counts are unchanged. Run this reconstruction before fitting if rebuilding inputs.
 The corrected daily input has been used to refit both NB and matched Poisson
 models. The NB maps and forest plots have been regenerated using 2,000 joint
-posterior draws for the excess-rate outputs. The preserved `main.pdf` describes the previous fit; `numbered_methods.pdf`
-describes the revised model and current precision-prior comparisons.
+posterior draws for the excess-rate outputs. The current methods document is
+[`methods/project_methodology/main.pdf`](methods/project_methodology/main.pdf),
+with its LaTeX source in the same folder.
 The precision-prior comparisons have been replaced with runs of the revised model.
 
 ```powershell
@@ -221,6 +222,9 @@ the posterior precision marginal.
   observed heat with the SES cluster's monthly mean heat.
 - `create_cluster.R`: upstream 20-covariate SES clustering; reads/writes the
   canonical output folder. It retains 2,000 burn-in iterations and 10,000 sweeps.
+  Future run `i` uses `100L + i` for both R's RNG and PReMiuM's explicit sampler
+  seed. The saved cluster assignments predate this seed fix and have not been
+  regenerated; reproducibility also requires the same inputs, versions and run index.
 - `suppressed_data.R`: daily-count reconstruction using the canonical cluster/input
   folder, with the all-zero suppressed-month one-visit override before raw zeros.
 - `Los_Angeles_discrete_none/create_map.R`: redraws the current NB maps and forest
@@ -238,8 +242,11 @@ Rscript hri_ed_analysis.R --outputs-only
 Fitting, count reconstruction, and clustering are separate actions; the map
 scripts do not automatically run those upstream steps.
 
-The separate simulation workflow reads the canonical assignments and writes
-its own outputs into `CA_simulated_ed/results/`.
+The separate simulation workflows in `LA_simulated_ed/` read the canonical
+assignments and write into `random_rw2_curves/` and
+`empirically_informed_rw2_curves/`. Both retain individual-curve checks and
+complete one-SD heat IRR recovery reports under their `irr_recovery/` subfolders.
+See `LA_simulated_ed/README.md` for the output files and interpretation.
 
 ## Maps and interpretation
 
@@ -272,10 +279,12 @@ complete contrasts. ZIPs 90010, 90704, and 91046 have no zone assignment and use
 the shared curve without a zone deviation. Population exposure remains in the
 model.
 
-Concise mathematics and methods are in
-`methods/climate_zone_addition/main.tex`.
-Other files in `methods/` are earlier methods/supplement drafts and may refer to
-older map locations or model versions.
+The current mathematics and methods are in
+[`methods/project_methodology/main.pdf`](methods/project_methodology/main.pdf)
+and [`main.tex`](methods/project_methodology/main.tex). This document covers
+clustering, suppressed-count reconstruction, the current NB model, priors,
+contrasts, sensitivity analyses and both simulation versions, including IRR
+recovery. Superseded methods drafts have been removed.
 
 ## Current clustering inputs
 
