@@ -31,8 +31,13 @@ counts are unchanged. Run this reconstruction before fitting if rebuilding input
 The corrected daily input has been used to refit both NB and matched Poisson
 models. The NB maps and forest plots have been regenerated using 2,000 joint
 posterior draws for the excess-rate outputs. The current methods document is
-[`methods/project_methodology/main.pdf`](methods/project_methodology/main.pdf),
+[`latex_documentation/methodology.pdf`](latex_documentation/methodology.pdf),
 with its LaTeX source in the same folder.
+Main-model results, prior sensitivity, data checks, and simulation recovery
+results are in the separate
+[`latex_documentation/results.pdf`](latex_documentation/results.pdf), with
+[`LaTeX source`](latex_documentation/results.tex). The simulation section of the
+methods document describes the generating procedures and evaluation definitions.
 The precision-prior comparisons have been replaced with runs of the revised model.
 
 ```powershell
@@ -79,8 +84,10 @@ in the same climate zone share the heat-response curve. The excess-rate referenc
 cluster's monthly mean heat, with equal ZIP-day weights. The individual fixed
 baseline cluster effects remain in the model.
 
-The IRR legend is fixed at 1.0--2.0 in 0.2 intervals, using the positive side of
-the `climate_zone_added` palette: white at 1.0 and red at 2.0. Both probability
+The IRR legend uses a logarithmic diverging scale centered at 1, with blue below
+1, white at 1 and red above 1. Reciprocal limits cover all mapped posterior
+medians, currently 0.5--2.0. Zone 20 has a median IRR of 0.9938, so values below
+1 are present. Both probability
 maps retain their corresponding blue--off-white--red `climate_zone_added` palette
 with the midpoint at 50% and limits 0--100%.
 
@@ -253,8 +260,8 @@ See `LA_simulated_ed/README.md` for the output files and interpretation.
 Map PNGs and PDFs remain under matching folders in `maps/`:
 `linear_cluster/`, `climate_zone_added/`, and `nb_pc_prior/` (revised NB model).
 The NB maps and three forest plots have been regenerated in that location, each
-as PNG and PDF. The fixed 1.0--2.0 IRR legend uses the nearest end color for
-estimates outside its display limits; numeric results retain their fitted values.
+as PNG and PDF. The IRR legend is centered at 1 on a logarithmic ratio scale,
+with reciprocal limits covering all mapped medians and no endpoint clipping.
 Geographic maps use a 10-by-8-inch canvas; PNGs are 300 dpi. Gray areas without model results have diagonal hatching. Additional IRR point-and-interval plots show climate-zone effects, and cluster-by-zone effects for `climate_zone_added`. AR point-and-interval plots have been removed; AR probability maps and saved posterior draws remain.
 
 For climate-zone models, acute heat is each day's deviation from the ZIP's
@@ -280,8 +287,8 @@ the shared curve without a zone deviation. Population exposure remains in the
 model.
 
 The current mathematics and methods are in
-[`methods/project_methodology/main.pdf`](methods/project_methodology/main.pdf)
-and [`main.tex`](methods/project_methodology/main.tex). This document covers
+[`latex_documentation/methodology.pdf`](latex_documentation/methodology.pdf)
+and [`methodology.tex`](latex_documentation/methodology.tex). This document covers
 clustering, suppressed-count reconstruction, the current NB model, priors,
 contrasts, sensitivity analyses and both simulation versions, including IRR
 recovery. Superseded methods drafts have been removed.
@@ -295,10 +302,16 @@ heat analysis.
 The historical clustering-diagnostics script and its `cluster_diagnostics/`
 reports were removed during cleanup.
 
-The old archive was removed during cleanup. It contained the raw historical
-MIN traces; rerunning those diagnostics requires obtaining those original
+The earlier raw MIN trace archive was removed during cleanup;
+rerunning those diagnostics requires obtaining those original
 trace files again. They are separate from the current clustering inputs and
 are not needed for the NB model, its validation, or the current maps.
+
+## Archived statewide simulations
+
+The older California simulation workflow and its saved files are preserved in
+[`archive/CA_simulated_ed/`](archive/CA_simulated_ed/). The current Los Angeles
+simulation workflows are in `LA_simulated_ed/`.
 
 ## Dependencies and Git
 

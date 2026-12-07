@@ -1,0 +1,373 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,booktabs,array,microtype,graphicx}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{fancyhdr}
+\usepackage[colorlinks=true,linkcolor=MidnightBlue,urlcolor=MidnightBlue]{hyperref}
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Los Angeles heat and ED analysis}
+\fancyhead[R]{\small Results}
+\fancyfoot[C]{\thepage}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\setlength{\emergencystretch}{2em}
+\newcommand{\file}[1]{\path{#1}}
+\newcommand{\Prob}{\operatorname{Pr}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\title{Los Angeles Heat and Emergency Department Analysis\\[0.4em]\large Main Model, Sensitivity, and Simulation Results}
+\author{Project results documentation}
+\date{December 6, 2026}
+\begin{document}
+\maketitle
+\section{Scope}
+This report collects descriptive data checks, main-model posterior results,
+the matched Poisson comparison, joint precision-prior sensitivity, numerical
+validation findings, and simulation recovery results from the saved project
+outputs. The evaluation definitions and generating procedures are in the
+companion methods document, \file{latex_documentation/methodology.pdf}.
+The source ED files carry the name \code{Dummy}; their provenance and the
+meaning of \code{D2Dx1} require confirmation before empirical public-health
+claims are made. The main-model and simulation findings are conditional on
+their specified inputs, reconstructed counts, and model assumptions.
+
+\section{Data and clustering results}
+\subsection{Retained sample and population denominators}
+The retained study dates are May 1--October 31, 2018: 184 calendar days.
+There are 309 modeled ZIP identifiers, 14 socioeconomic clusters, five assigned
+climate zones, and 54,910 usable ZIP-day observations. The reconstructed daily
+file has 56,856 rows; 1,946 rows are excluded for unavailable heat. These counts
+describe the saved inputs inspected for this document. The code checks the
+preserved row layout when fitting; it does not reconstruct eligibility from
+a new study-period query.
+
+The ED-file population is constant within each modeled ZIP and is the
+denominator used in fitting. It is not replaced by the ACS clustering
+population. None of the 309 ED population values equals its matched ACS value;
+the ED-to-ACS population ratio ranges from 0.511 to 1.336. Different population
+years or geographic definitions can legitimately produce different values,
+but their provenance must be specified before reporting comparable rates.
+
+\subsection{Clustering stability}
+The current downstream assignments have
+14 clusters. The saved upstream report selects run 2 of 3; pairwise
+dissimilarity correlations range from 0.9958 to 0.9964. Agreement between these
+runs is a stability summary, not a complete MCMC convergence assessment.
+
+\subsection{Reconstructed counts}
+The all-zero override assigns one visit to a randomly selected day when a
+ZIP-month has a suppressed monthly total and all released daily values are
+zero. The saved input contains seven such assignments, six on days retained
+for modeling.
+
+The read-only inspection found 309 ZIP-months with exact totals and no
+disagreement with them. Three ZIP-months have no monthly counterpart:
+90822 in August and September, and 93563 in June. They contain 91 recorded
+daily zeros and no suppressed daily cells. Those groups have no monthly
+reconciliation constraint.
+
+All 7,012 suppressed daily cells remain between 1 and 11 in the saved file,
+and all are retained for modeling. There are 7,018 nonzero modeled rows:
+7,012 reconstructed suppressed cells and six retained one-visit overrides.
+There are \emph{no exact positive daily observations} among the modeled rows.
+Thus every positive daily outcome used to estimate the heat response depends
+on reconstruction. Monthly information can constrain a total but cannot
+identify the dates of visits within that month on its own. Under the assumed
+positive-suppression rule, the daily flags still identify days with at least
+one visit; reconstruction supplies the unknown magnitudes on those days.
+The completed modeled dataset
+has 16,695 visits; that is a reconstructed count total.
+
+\subsection{Heat scaling and coverage}
+The saved inputs give
+$\bar H=81.25498$ and $s_H=8.578685$ in the heat-index units displayed by the
+project as degrees Fahrenheit. Thus one unit of acute heat is about
+$8.58\,{}^\circ\mathrm F$ above the ZIP's retained-period average, not one ZIP's
+own standard deviation.
+
+The saved coverage report retains Catalina (90704), with usable heat on
+176 of 184 days.
+
+The support differs markedly by zone. The table below counts the usable rows
+and rows at or above the intended upper endpoint $x=1$. It describes support,
+not independent replication: many rows share the same date or ZIP.
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+Zone & ZIPs & ZIP-days & Minimum $x$ & Rows with $x\ge1$ \\
+\midrule
+20 & 3 & 449 & $-3.802$ & 69 \\
+22 & 15 & 2,371 & $-3.448$ & 442 \\
+28 & 120 & 21,613 & $-3.783$ & 3,094 \\
+29 & 144 & 26,030 & $-3.339$ & 2,642 \\
+30 & 24 & 4,080 & $-3.825$ & 691 \\
+Unassigned & 3 & 367 & $-2.576$ & 30 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The two intended contrast endpoints lie within the observed acute-heat range
+of every listed group. This does not guarantee equally precise estimates or
+support for every cluster-month reference at every ZIP. In particular, zone 20
+has only three ZIPs. Predictions at sparse grid nodes depend more on smoothing
+and pooling.
+ZIP 90822 has usable heat on only 16 of 184 days, whereas some ZIPs are nearly complete.
+
+\section{Main-model results}
+\subsection{Posterior model summaries}
+Observed zeros are 47,892 of 54,910 observations (87.22\%). The NB size posterior
+mean is 0.10323, with 95\% interval 0.09957--0.10720. The ZIP log-rate SD has
+posterior mean 0.2783 and interval 0.2351--0.3233, obtained by transforming the
+precision marginal, not simply inverting its posterior mean.
+
+\subsection{Acute-heat IRRs and map interpretation}
+The saved main-model estimates for the complete one-SD heat contrast are:
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Response & IRR median & 95\% credible interval & $\Pr(\mathrm{IRR}>1\mid Y)$ \\
+\midrule
+Zone 20 & 0.9938 & 0.5908--1.6574 & 0.4906 \\
+Zone 22 & 1.1355 & 0.9162--1.4020 & 0.8790 \\
+Zone 28 & 1.2318 & 1.0851--1.3970 & 0.9993 \\
+Zone 29 & 1.2000 & 1.0562--1.3596 & 0.9973 \\
+Zone 30 & 1.1355 & 0.9475--1.3586 & 0.9165 \\
+Shared only & 1.8650 & 0.9371--3.7110 & 0.9621 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Clusters in the same climate zone share these heat-response contrasts.
+The zone-20 median is below one, although its interval spans one. The IRR map
+therefore uses a blue--white--red logarithmic color scale centered at one,
+with reciprocal limits covering all mapped medians (currently 0.5--2.0).
+No mapped median is clipped.
+
+The assigned-zone IRRs depend on the combined shared-plus-zone response, so
+poor separation of those components does not by itself invalidate the complete
+IRRs. Recovery is nevertheless uneven, particularly for zone 20 and the
+shared-only response. The wide intervals above reflect considerable uncertainty
+in those two responses; the five-replicate checks cannot establish nominal
+95\% calibration. Interpretation remains conditional on the fitted model,
+the reconstructed counts, and the generating scenarios tested.
+
+\section{Matched Poisson comparison results}
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Likelihood & DIC & WAIC & Plug-in zeros (\%) \\
+\midrule
+Negative binomial & 65,217.11 & 65,260.35 & 86.98 \\
+Poisson & 91,419.61 & 94,386.62 & 74.15 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The plug-in predicted zero proportions are 86.98\% for NB and 74.15\% for
+Poisson, against 87.22\% observed. These results favor NB over this matched
+Poisson specification; they do not establish that all remaining spatial,
+temporal, or count-distribution features are captured. Neither candidate is
+a separate zero-inflated model.
+
+\section{Prior-sensitivity results}
+The retained scenarios vary all four precision priors together. Data, offsets,
+fixed design, correlation prior, and NB-size prior stay at baseline.
+\begin{center}
+\small
+\begin{tabular}{lrrr}
+\toprule
+Scenario & WAIC & Max. IRR change (\%) & Max. probability change (pp) \\
+\midrule
+PC: $\Prob(\sigma>1)=0.01$ & 65,260.35 & 0 & 0 \\
+PC: $\Prob(\sigma>0.5)=0.01$ & 65,260.56 & 1.86 & 3.12 \\
+PC: $\Prob(\sigma>2)=0.01$ & 65,260.83 & 1.13 & 1.68 \\
+Gamma precision comparator & 65,259.79 & 6.55 & 10.26 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The comparator is $\tau_j\sim\operatorname{Gamma}(1,0.00005)$ in shape--rate
+form. IRR changes are maximum absolute relative median changes against baseline
+across the 42 contrast rows; probability changes are absolute percentage-point
+changes. No alternative changes which 95\% heat-IRR intervals exclude 1.
+These checks use fit marginals and generate no new excess-rate draws.
+
+They do not separately identify which precision drives a change. Correlation,
+NB dispersion, reconstruction, and cluster-assignment uncertainty are not varied.
+Earlier fixed-coefficient-prior checks used a different model with linear heat
+slopes; they do not directly validate the current 26-coefficient specification.
+
+\section{Numerical validation results}
+The saved fit has seven independent constraint rows, consistent with one
+centering constraint for the seasonal curve, one for the shared heat curve, and
+one for each of five zone curves.
+
+For the custom five-zone exchangeable-correlation prior, the saved
+normalization is 0.99999999977 and its calibrated probability
+$\Prob(\rho>0.5)$ is 0.099999999999. These finite numerical checks establish that the
+tabulated implementation represents the stated prior to the tested precision;
+they do not establish that this prior is the best scientific choice.
+
+The saved validation compared conditional variances
+at three INLA configurations and found a maximum relative error of
+$8.63\times10^{-9}$. This is a finite backend check, not a complete calibration
+test for every posterior functional.
+
+\section{Simulation recovery results}
+These results use five retained random-RW2 simulations and five retained
+empirically informed simulations. The latter fix generating effects at
+posterior means from the saved LA fit and simulate fresh negative-binomial
+counts. Five replicates provide descriptive checks rather than precise
+interval calibration. Errors are fitted values minus each replicate's own
+generating truth. Aggregate signed curve bias across heat is omitted because
+centering can force cancellation; pointwise bias averages across replicates
+at a fixed heat value.
+
+\subsection{Individual-curve recovery}
+Individual-curve RMSEs are:
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Generating version & Seasonal RMSE & Shared-heat RMSE & Zone-deviation RMSE \\
+\midrule
+Random RW2 & 0.0755 & 0.8640 & 0.8275 \\
+Empirically informed & 0.1151 & 1.0376 & 1.0381 \\
+\bottomrule
+\end{tabular}
+\end{center}
+All entries are on the log-rate component scale and summarize five replicates.
+The approximately 1.04 log-unit shared and zone-deviation RMSEs in the
+empirically informed runs indicate substantial discrepancies between the
+individual true and estimated curves. Pointwise shared-curve bias ranges from
+$-1.621$ to $1.708$ in those runs, despite cancellation when averaged over heat.
+
+\subsection{Combined heat-response recovery}
+At every saved heat node $x_v$, the combined truth and estimate are
+\begin{equation}
+ H_{bz}(x_v)=f_b(x_v)+g_{bz}(x_v),\qquad
+ \widehat H_{bz}(x_v)=\widehat f_b(x_v)+\widehat g_{bz}(x_v).
+\end{equation}
+The zone term is omitted for unassigned ZIPs. Components are added within each
+replicate before calculating errors; averaging the components' RMSEs would
+not measure recovery of their sum. The full-grid RMSE weights all 50 heat
+nodes equally. A second RMSE weights each node by its number of observed
+ZIP-days within that response group, so unsupported grid tails receive no
+weight. Replicates receive equal weight in both summaries.
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+ & \multicolumn{2}{c}{Random RW2} & \multicolumn{2}{c}{Empirically informed} \\
+Response & Full grid & Observed heat & Full grid & Observed heat \\
+\midrule
+Zone 20 & 0.5671 & 0.3932 & 0.5164 & 0.2723 \\
+Zone 22 & 0.2229 & 0.1402 & 0.2434 & 0.1291 \\
+Zone 28 & 0.1069 & 0.0395 & 0.1065 & 0.0781 \\
+Zone 29 & 0.1113 & 0.0433 & 0.0908 & 0.0731 \\
+Zone 30 & 0.1302 & 0.0851 & 0.1966 & 0.1215 \\
+Shared only & 0.8640 & 0.3454 & 1.0376 & 0.4244 \\
+\bottomrule
+\end{tabular}
+\end{center}
+All entries are combined-curve RMSEs on the log-rate scale. Opposing shared
+and zone errors partly cancel, giving smaller combined errors for assigned
+zones than the pooled individual-component errors. Recovery remains uneven:
+zone 20 has appreciable error, and the shared-only response retains the large
+shared-curve error. Thus the simulations do not support uniformly accurate
+heat-response recovery. The exports also evaluate
+$H_{bz}(x_v)-H_{bz}(x_0)$, with $x_0$ the saved node nearest zero, to assess
+response shape relative to the IRR reference. Its observed-heat RMSE ranges
+from 0.0387 to 0.3089 across assigned zones in the random runs and from 0.0516
+to 0.2598 in the empirically informed runs; shared-only values are 0.3249 and
+0.3952, respectively. Complete one-SD IRR recovery is evaluated next.
+
+A diagnostic projection attributes 99.0--99.8\% of shared-curve squared error
+in the empirically informed runs to a centered linear trend. Shared errors
+and mean zone-deviation errors have correlations between $-0.9990$ and
+$-0.9950$ across heat nodes. This is consistent with weak identification of
+their allocation: adding $a(x-\bar x)$ to the shared curve and subtracting it
+from every zone curve preserves their sum, the centering constraints, and
+their RW2 penalties. Here $\bar x$ is the mean of the 50 grid nodes.
+Unassigned ZIPs distinguish these allocations, but they supply only 367
+ZIP-days from three ZIPs, with 24.5 expected visits under the empirically
+informed truth. Zone 20 has 449 ZIP-days and 42.0 expected visits.
+Independent reconstruction checks agree with the saved predictors and curve
+truths to numerical precision for all ten datasets, and the five empirically
+informed count datasets reproduce exactly from their seeds. These checks
+support a model-identification and information limitation as an explanation
+of the observed errors; they do not independently validate the posterior
+approximation. The random-truth generator fixes the intrinsic linear
+null-space component at zero, so that version is not an exact draw from a
+proper prior for every fitted direction.
+
+\subsection{Complete one-SD heat IRR recovery}
+The target compares a ZIP's mean heat with one county-wide SD above that mean,
+using the same saved nearest-grid endpoints as the main analysis. The contrast
+includes shared and zone-curve differences, omitting the zone term for
+unassigned ZIPs. Each version evaluates six distinct responses per replicate.
+
+The retained numeric IRR results are:
+\begin{center}
+\begingroup
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrrrr}
+\toprule
+Version & Response & \shortstack{Mean true\\IRR} & \shortstack{Mean fitted\\IRR}
+ & \shortstack{Log-IRR\\bias} & \shortstack{Log-IRR\\RMSE} & \shortstack{Included\\out of 5} \\
+\midrule
+Random RW2 & Zone 20 & 1.2016 & 1.0791 & $-0.0916$ & 0.2853 & 5 \\
+ & Zone 22 & 1.3035 & 1.3989 & 0.0414 & 0.0875 & 5 \\
+ & Zone 28 & 0.9860 & 0.9881 & 0.0063 & 0.0241 & 5 \\
+ & Zone 29 & 1.0000 & 1.0127 & 0.0089 & 0.0332 & 5 \\
+ & Zone 30 & 1.1855 & 1.1953 & 0.0026 & 0.0354 & 5 \\
+ & Shared only & 1.0302 & 1.0294 & $-0.1315$ & 0.4223 & 4 \\
+\midrule
+Empirical & Zone 20 & 0.9929 & 1.0545 & 0.0409 & 0.2059 & 5 \\
+ & Zone 22 & 1.1349 & 1.0977 & $-0.0372$ & 0.0973 & 5 \\
+ & Zone 28 & 1.2318 & 1.1973 & $-0.0318$ & 0.0879 & 5 \\
+ & Zone 29 & 1.1997 & 1.2344 & 0.0254 & 0.0842 & 4 \\
+ & Zone 30 & 1.1353 & 1.1429 & 0.0003 & 0.1143 & 5 \\
+ & Shared only & 1.8663 & 3.0416 & 0.4789 & 0.4981 & 4 \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{center}
+Mean fitted IRR is the average of the five posterior medians. Inclusion is
+the number of 95\% intervals containing the generating IRR. Assigned-zone
+log-IRR RMSE ranges from 0.0241 to 0.2853 in the random runs and from 0.0842
+to 0.2059 in the empirically informed runs. Shared-only recovery is weaker;
+in the empirically informed runs its median absolute relative error is
+50.8\%. All 25 assigned-zone intervals include the truth in the random runs,
+compared with 24 of 25 in the empirically informed runs. Shared-only inclusion
+is 4 of 5 in each version. These small, dependent collections of responses
+do not establish 95\% calibration. Log-IRR bias averages across replicates for
+a fixed contrast and is not mechanically removed by curve centering.
+
+
+\section{Saved evidence}
+Main-model summaries are saved in
+\file{Los_Angeles_discrete_none/climate_zone_added_nb_pc/}; the matched Poisson
+comparison is in \file{Los_Angeles_discrete_none/climate_zone_added_poisson_pc/}.
+Prior-sensitivity values are in \file{prior_sensitivity_nb/comparison.csv} and
+the associated heat-contrast tables.
+Component and combined-curve results are in the two version folders under
+\file{LA_simulated_ed/}. Complete IRR results are in their
+\file{irr_recovery/heat_irr_recovery.csv} and
+\file{irr_recovery/heat_irr_recovery_summary.csv} files.
+The independent finite computation checks and linear-trend diagnostics are in
+\file{LA_simulated_ed/recovery_checks/}. These CSV tables retain the numerical findings from the earlier generating-data
+and arithmetic checks; they do not independently verify the INLA posterior
+approximation. Neither simulation version tests
+suppressed-count reconstruction or repeated signed excess-rate recovery.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{../LA_simulated_ed/empirically_informed_rw2_curves/combined_estimated_vs_true_curves.png}
+\caption{Combined shared and zone curves for the empirically informed simulations. The black dashed line is the generating truth; colored lines are fitted replicate means. Panel y-axis ranges differ.}
+\end{figure}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{../LA_simulated_ed/empirically_informed_rw2_curves/irr_recovery/heat_irr_recovery_comparison.png}
+\caption{Complete one-SD IRR recovery for the empirically informed simulations. Points are posterior medians and bars are 95\% credible intervals. The dashed identity line denotes exact recovery.}
+\end{figure}
+\end{document}

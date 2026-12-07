@@ -1,4 +1,4 @@
-"scenario","effect","bias","RMSE","replicates"
-"random_rw2","acute_heat_rw2_dev",-4.62753982954769e-07,0.82752114541425,5
-"random_rw2","acute_heat_rw2_shared",-4.95894327088753e-06,0.864019654442196,5
-"random_rw2","doy",2.66933610353846e-06,0.0755472561292168,5
+"scenario","effect","RMSE","replicates"
+"random_rw2","acute_heat_rw2_dev",0.82752114541425,5
+"random_rw2","acute_heat_rw2_shared",0.864019654442196,5
+"random_rw2","doy",0.0755472561292168,5

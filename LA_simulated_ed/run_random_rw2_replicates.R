@@ -134,13 +134,9 @@ write_simulation_heat_irr_outputs(bind_rows(all_irrs), irr_dir, plot_grid,
 
 points <- bind_rows(all_points)
 points$error <- points$estimate - points$truth
-per_rep <- points %>% group_by(scenario, replicate, effect) %>% summarise(
-  bias = mean(error), RMSE = sqrt(mean(error^2)), .groups = "drop")
-summary_metrics <- per_rep %>% group_by(scenario, effect) %>% summarise(
-  bias = mean(bias), RMSE = sqrt(mean(RMSE^2)), replicates = n(), .groups = "drop")
 write.csv(points, file.path(out_dir, "curve_estimates.csv"), row.names = FALSE)
-write.csv(per_rep, file.path(out_dir, "replicate_bias_rmse.csv"), row.names = FALSE)
-write.csv(summary_metrics, file.path(out_dir, "bias_rmse.csv"), row.names = FALSE)
+write_curve_recovery_outputs(points, out_dir,
+  readRDS("Los_Angeles_discrete_none/heat_grid.rds")$nonlinear_heat, "Random RW2")
 
 points$grid_id <- as.integer(points$ID)
 points$panel <- points$effect

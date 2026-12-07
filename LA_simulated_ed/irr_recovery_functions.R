@@ -131,3 +131,147 @@ write_simulation_heat_irr_outputs <- function(results, output_dir, grid, zone_le
   print(summary)
   invisible(summary)
 }
+
+# Reporting from saved curve-node estimates; no fitting or random draws.
+# Bias is averaged across replicates at a fixed node, never across heat values.
+
+curve_recovery_points <- function(points, heat) {
+  required <- c("scenario", "replicate", "effect", "ID", "truth", "estimate")
+  stopifnot(all(required %in% names(points)), all(is.finite(points$truth)),
+    all(is.finite(points$estimate)))
+  points$node <- as.integer(points$ID)
+  points$climate_zone <- NA_character_
+  points$x <- points$node
+  shared <- points$effect == "acute_heat_rw2_shared"
+  deviation <- points$effect == "acute_heat_rw2_dev"
+  n_grid <- length(heat$grid)
+  stopifnot(all(points$node[shared] %in% seq_len(n_grid)),
+    all(points$node[deviation] %in% seq_len(n_grid * length(heat$zone_levels))))
+  points$climate_zone[shared] <- "shared_only"
+  points$climate_zone[deviation] <- heat$zone_levels[
+    (points$node[deviation] - 1L) %/% n_grid + 1L]
+  points$node[deviation] <- (points$node[deviation] - 1L) %% n_grid + 1L
+  points$x[shared | deviation] <- heat$grid[points$node[shared | deviation]]
+  points$error <- points$estimate - points$truth
+  key <- points[c("scenario", "replicate", "effect", "climate_zone", "node")]
+  stopifnot(!anyDuplicated(key))
+  points
+}
+
+combined_heat_points <- function(points, heat) {
+  shared <- points[points$effect == "acute_heat_rw2_shared", ]
+  zone_points <- points[points$effect == "acute_heat_rw2_dev", ]
+  zones <- c(heat$zone_levels, "shared_only")
+  combined <- dplyr::bind_rows(lapply(zones, function(zone) {
+    out <- shared[c("scenario", "replicate", "node", "x", "truth", "estimate")]
+    out$climate_zone <- zone
+    if (zone != "shared_only") {
+      deviation <- zone_points[zone_points$climate_zone == zone, ]
+      key <- function(x) paste(x$scenario, x$replicate, x$node)
+      index <- match(key(out), key(deviation))
+      stopifnot(!anyNA(index), nrow(out) == nrow(deviation))
+      out$truth <- out$truth + deviation$truth[index]
+      out$estimate <- out$estimate + deviation$estimate[index]
+    }
+    out
+  }))
+  reference_node <- findInterval(0, (head(heat$grid, -1L) + tail(heat$grid, -1L)) / 2) + 1L
+  combined <- dplyr::group_by(combined, scenario, replicate, climate_zone)
+  combined <- dplyr::mutate(combined,
+    response_truth = truth - truth[node == reference_node],
+    response_estimate = estimate - estimate[node == reference_node])
+  combined <- dplyr::ungroup(combined)
+  combined$error <- combined$estimate - combined$truth
+  combined$response_error <- combined$response_estimate - combined$response_truth
+  observed_zone <- ifelse(is.na(heat$zone), "shared_only", as.character(heat$zone))
+  observed <- table(factor(observed_zone, levels = zones),
+    factor(heat$observed_index, levels = seq_along(heat$grid)))
+  combined$observed_zip_days <- as.numeric(observed[cbind(
+    match(combined$climate_zone, zones), combined$node)])
+  stopifnot(nrow(combined) == nrow(shared) * length(zones),
+    !anyDuplicated(combined[c("scenario", "replicate", "climate_zone", "node")]),
+    all(combined$error[combined$climate_zone == "shared_only"] == shared$error),
+    all(combined$response_error[combined$node == reference_node] == 0))
+  combined
+}
+
+write_curve_recovery_outputs <- function(points, output_dir, heat, label) {
+  points <- curve_recovery_points(points, heat)
+  per_rep <- dplyr::summarise(dplyr::group_by(points, scenario, replicate, effect),
+    RMSE = sqrt(mean(error^2)), .groups = "drop")
+  summary <- dplyr::summarise(dplyr::group_by(per_rep, scenario, effect),
+    RMSE = sqrt(mean(RMSE^2)), replicates = dplyr::n(), .groups = "drop")
+  pointwise <- dplyr::summarise(dplyr::group_by(points,
+    scenario, effect, climate_zone, node, x),
+    mean_truth = mean(truth), mean_estimate = mean(estimate),
+    bias = mean(error), bias_MCSE = stats::sd(error) / sqrt(dplyr::n()),
+    RMSE = sqrt(mean(error^2)), replicates = dplyr::n(), .groups = "drop")
+  # Retain the established CSV paths for compatibility, but remove their
+  # aggregate signed-bias columns. Pointwise bias has its own explicit table.
+  write.csv(per_rep, file.path(output_dir, "replicate_bias_rmse.csv"), row.names = FALSE)
+  write.csv(summary, file.path(output_dir, "bias_rmse.csv"), row.names = FALSE)
+  write.csv(pointwise, file.path(output_dir, "pointwise_curve_bias.csv"), row.names = FALSE)
+  # Version 2 also has these established aliases.
+  if (file.exists(file.path(output_dir, "recovery_summary.csv"))) {
+    write.csv(summary, file.path(output_dir, "recovery_summary.csv"), row.names = FALSE)
+    write.csv(per_rep, file.path(output_dir, "replicate_recovery_metrics.csv"), row.names = FALSE)
+    saveRDS(per_rep, file.path(output_dir, "replicate_recovery_metrics.rds"))
+  }
+
+  combined <- combined_heat_points(points, heat)
+  combined_bias <- dplyr::summarise(dplyr::group_by(combined,
+    scenario, climate_zone, node, x),
+    mean_truth = mean(truth), mean_estimate = mean(estimate),
+    bias = mean(error), bias_MCSE = stats::sd(error) / sqrt(dplyr::n()),
+    RMSE = sqrt(mean(error^2)),
+    response_bias = mean(response_error),
+    response_bias_MCSE = stats::sd(response_error) / sqrt(dplyr::n()),
+    response_RMSE = sqrt(mean(response_error^2)),
+    observed_zip_days = dplyr::first(observed_zip_days),
+    replicates = dplyr::n(), .groups = "drop")
+  combined_rmse <- dplyr::summarise(dplyr::group_by(combined, scenario, climate_zone),
+    RMSE_full_grid = sqrt(mean(error^2)),
+    RMSE_observed_heat = sqrt(stats::weighted.mean(error^2, observed_zip_days)),
+    response_RMSE_full_grid = sqrt(mean(response_error^2)),
+    response_RMSE_observed_heat = sqrt(stats::weighted.mean(response_error^2, observed_zip_days)),
+    replicates = dplyr::n_distinct(replicate), grid_nodes = dplyr::n_distinct(node),
+    observed_zip_days_per_replicate = sum(observed_zip_days) / replicates,
+    .groups = "drop")
+  write.csv(combined, file.path(output_dir, "combined_curve_estimates.csv"), row.names = FALSE)
+  write.csv(combined_bias, file.path(output_dir, "pointwise_combined_curve_bias.csv"), row.names = FALSE)
+  write.csv(combined_rmse, file.path(output_dir, "combined_curve_rmse.csv"), row.names = FALSE)
+
+  zones <- c(heat$zone_levels, "shared_only")
+  combined$zone_label <- factor(combined$climate_zone, levels = zones,
+    labels = c(paste("Zone", heat$zone_levels), "Shared only (unassigned ZIPs)"))
+  for (response in c(FALSE, TRUE)) {
+    plot_points <- combined
+    if (response) {
+      plot_points$truth <- plot_points$response_truth
+      plot_points$estimate <- plot_points$response_estimate
+    }
+    truth_lines <- dplyr::distinct(plot_points, replicate, zone_label, node, x, truth)
+    p <- ggplot2::ggplot() +
+      ggplot2::geom_line(data = truth_lines, ggplot2::aes(x, truth,
+        group = interaction(replicate, zone_label)), colour = "black",
+        linetype = "dashed", linewidth = 0.7, alpha = 0.7) +
+      ggplot2::geom_line(data = plot_points, ggplot2::aes(x, estimate,
+        colour = factor(replicate), group = interaction(replicate, zone_label)),
+        linewidth = 0.5, alpha = 0.8) +
+      ggplot2::facet_wrap(~zone_label, ncol = 3, scales = "free_y") +
+      ggplot2::labs(title = paste0(label, ": ", if (response)
+        "combined heat response relative to zero heat" else "combined shared and climate-zone curves"),
+        subtitle = "Black dashed: generating truth; colored solid: replicate estimates; y ranges vary by panel",
+        x = "ZIP-centered heat (county-wide SD units)",
+        y = if (response) "Log-rate contrast from heat = 0" else "Combined log-rate effect",
+        colour = "Replicate") +
+      ggplot2::theme_minimal(base_size = 11) +
+      ggplot2::theme(legend.position = "bottom", plot.title.position = "plot")
+    filename <- if (response) "combined_heat_response_from_zero.png" else "combined_estimated_vs_true_curves.png"
+    ggplot2::ggsave(file.path(output_dir, filename), p,
+      width = 12, height = 7.5, units = "in", dpi = 220, bg = "white")
+  }
+  print(summary)
+  print(combined_rmse)
+  invisible(list(component_rmse = summary, combined_rmse = combined_rmse))
+}

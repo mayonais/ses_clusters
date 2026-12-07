@@ -29,8 +29,11 @@ calenviroscreen/
 .Rproj.user/
 
 /Los_Angeles_discrete_none_HEAT/
-/archive/
-!/methods/project_methodology/main.pdf
+/archive/*
+!/archive/CA_simulated_ed/
+!/archive/CA_simulated_ed/**
+!/latex_documentation/methodology.pdf
+!/latex_documentation/results.pdf
 
 # Keep exported map PDFs.
 !/maps/**/*.pdf
@@ -60,7 +63,3 @@ calenviroscreen/
 
 # Keep reproducible simulation code and exported results; retain caches locally.
 /LA_simulated_ed/**/*.rds
-
-# Methods build files and review records are local artifacts.
-/methods/**/build/
-/methods/**/compile_result.json

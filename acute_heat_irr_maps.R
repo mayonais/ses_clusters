@@ -1,4 +1,17 @@
 # Run: Rscript acute_heat_irr_maps.R --nb-pc
+heat_irr_colour_scale <- function(values, legend) {
+  stopifnot(length(values) > 0L, all(is.finite(values)), all(values > 0))
+  # Reciprocal limits put IRR = 1 at the center on the log-ratio scale.
+  extent <- max(1, ceiling(max(abs(log2(values)))))
+  limits <- 2^c(-extent, extent)
+  breaks <- if (extent == 1) c(0.5, 0.75, 1, 1.5, 2) else
+    sort(unique(c(2^seq(-extent, extent, by = max(1, ceiling(extent / 3))), 1)))
+  ggplot2::scale_fill_gradientn(colours = c("#2166AC", "white", "#B2182B"),
+    values = c(0, 0.5, 1), transform = "log2", limits = limits, breaks = breaks,
+    labels = scales::label_number(accuracy = 0.01), name = legend,
+    guide = ggplot2::guide_colourbar(barheight = grid::unit(65, "mm")))
+}
+
 load_nb_map_inputs <- function(results_dir) {
   map_style <- readRDS("Los_Angeles_discrete_none/heat_map_style.rds")
   stopifnot(identical(map_style$schema_version, 1L))
@@ -81,9 +94,12 @@ build_nb_pc_figures <- function(inputs, geometry) {
       map_data <- polygons %>% left_join(estimates, by = by)
       stopifnot(!anyNA(map_data[[value]]))
       if (identical(value, "IRR_median")) {
-        stopifnot(identical(scale$limits, c(1, 2)), identical(scale$breaks, seq(1, 2, by = 0.2)),
-          identical(toupper(unname(scale$map(scale$limits))), c("#FFFFFF", "#B2182B")),
-          all(grDevices::col2rgb(scale$map(1)) >= 250))
+        transformed <- log2(map_data[[value]])
+        stopifnot(all(transformed >= min(scale$limits)),
+          all(transformed <= max(scale$limits)),
+          abs(sum(scale$limits)) < 1e-12,
+          identical(toupper(unname(scale$map(c(scale$limits[1], 0, scale$limits[2])))),
+            c("#2166AC", "#FFFFFF", "#B2182B")))
       } else {
         reference_scale <- (if (identical(value, "P_AR_gt_0")) reference_ar else
           reference_probability)$fill_scale
@@ -104,14 +120,6 @@ build_nb_pc_figures <- function(inputs, geometry) {
         (if (identical(value, "P_AR_gt_0")) reference_ar$theme else
           if (identical(value, "P_IRR_gt_1")) reference_probability$theme else reference_irr$theme)
     }
-    ratio_scale <- function(values, legend) {
-      stopifnot(all(is.finite(values)), all(values > 0))
-      scale_fill_gradientn(colours = c("white", "#B2182B"),
-        limits = c(1, 2), breaks = seq(1, 2, by = 0.2),
-        oob = scales::squish,
-        labels = function(x) sprintf("%.1f", x), name = legend,
-        guide = guide_colourbar(barheight = grid::unit(65, "mm")))
-    }
     prob_scale <- function(legend, reference = reference_probability) {
       scale <- reference$fill_scale$clone()
       scale$name <- legend
@@ -125,13 +133,14 @@ build_nb_pc_figures <- function(inputs, geometry) {
     heat_caption <- if (has_linear_heat)
       "SD is calculated county-wide. Missing-zone ZIPs retain the shared heat curve and SES-specific slope." else
       "SD is calculated county-wide. Missing-zone ZIPs use the shared heat curve; linear cluster heat slopes are excluded."
-    if (any(zip_info$IRR_median < 1 | zip_info$IRR_median > 2))
-      heat_caption <- paste(heat_caption, "IRRs outside 1.0-2.0 use the nearest legend end color; estimates are unchanged.")
+    irr_caption <- paste(heat_caption,
+      "IRR map: blue below 1, white at 1, red above 1; logarithmic color scale includes all mapped medians.")
     heat_caption <- paste(strwrap(heat_caption, width = 110L), collapse = "\n")
+    irr_caption <- paste(strwrap(irr_caption, width = 110L), collapse = "\n")
     export(map_plot(acute_map, "IRR_median", "Los Angeles acute-heat incidence rate ratios",
-      heat_subtitle, ratio_scale(zip_info$IRR_median[zip_info$GEOID %in% polygons$GEOID],
+      heat_subtitle, heat_irr_colour_scale(zip_info$IRR_median[zip_info$GEOID %in% polygons$GEOID],
         "Acute-heat IRR\n(1 = no change)"), by = "GEOID",
-      caption = heat_caption), "acute_heat_irr_1sd_map")
+      caption = irr_caption), "acute_heat_irr_1sd_map")
     export(map_plot(acute_map, "P_IRR_gt_1", "Los Angeles posterior exceedance probabilities",
       paste0("Negative-binomial model | Posterior probability of an increased rate\nfor +", sprintf("%.2f\u00b0F", heat_sd_f),
         " (1 SD) from each ZIP's average | ", heat_structure, " + PC hyperpriors"),
@@ -242,6 +251,23 @@ export_nb_pc_figures <- function(output_dir = "maps/nb_pc_prior",
   for (name in names(tables))
     write.csv(tables[[name]], file.path(results_dir, paste0(name, ".csv")), row.names = FALSE)
   save_nb_pc_figures(figures$plots, output_dir, figure_names)
+  validation_file <- file.path(results_dir, "validation.json")
+  if (file.exists(validation_file)) {
+    validation <- jsonlite::read_json(validation_file, simplifyVector = FALSE)
+    scale <- figures$plots$acute_heat_irr_1sd_map$scales$get_scales("fill")
+    validation$plot_settings$heat_irr_colour_scale <- list(
+      transformation = "log2", midpoint_IRR = 1, limits_IRR = 2^scale$limits,
+      palette = c("#2166AC", "#FFFFFF", "#B2182B"), mapped_medians_clipped = FALSE)
+    # Refresh figure hashes after an export, retaining existing model checks.
+    validation$map_files <- lapply(validation$map_files, function(record) {
+      if (file.exists(record$path)) {
+        record$md5 <- unname(tools::md5sum(record$path))
+        record$size <- unname(file.info(record$path)$size)
+      }
+      record
+    })
+    jsonlite::write_json(validation, validation_file, auto_unbox = TRUE, pretty = TRUE, digits = 16)
+  }
   with(inputs, {
     writeLines(c("BASELINE PC NEGATIVE-BINOMIAL FIGURES", model_label,
       paste("Source model:", file.path(results_dir, "nbinomial_model.rds")),
@@ -252,9 +278,8 @@ export_nb_pc_figures <- function(output_dir = "maps/nb_pc_prior",
       "Excess rates: observed heat versus the SES-cluster monthly mean; signed visits/10,000 people/day.",
       "Maps use the existing mainland extent, 10 by 8 inch canvases, SES outlines and haloed cluster numbers.",
       "Visual reference: colors and themes preserved in Los_Angeles_discrete_none/heat_map_style.rds.",
-      "IRR legend is fixed at 1.0-2.0 with ticks every 0.2; probability legends remain fixed at 0-100%.",
-      "IRRs outside the display limits use the nearest end color; saved estimates remain unmodified.",
-      "IRR uses the positive side of the climate_zone_added palette: white at 1.0 and red (#B2182B) at 2.0.",
+      "IRR colors use a logarithmic scale with reciprocal limits encompassing all mapped medians, at least 0.5-2.0.",
+      "IRR = 1 is the white midpoint; values below 1 are blue (#2166AC) and above 1 are red (#B2182B). No mapped median is clipped.",
       "Probability maps retain their climate_zone_added blue-off-white-red palette with midpoint 50%.",
       "Only three maps are exported: acute-heat IRR, acute-heat IRR exceedance probability, and excess-rate exceedance probability.",
       "Forest plots: baseline cluster IRRs (separately labeled), acute-heat IRRs, and excess rates.",

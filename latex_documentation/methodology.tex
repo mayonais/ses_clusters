@@ -27,7 +27,7 @@
 \newcommand{\file}[1]{\path{#1}}
 \title{Los Angeles Heat and Emergency Department Analysis\\[0.4em]\large Mathematics and Methodology of the Current Workflow}
 \author{Project methods documentation}
-\date{December 3, 2026}
+\date{December 6, 2026}
 
 \begin{document}
 \maketitle
@@ -42,9 +42,9 @@ contrasts, signed excess-rate calculation, sensitivity analyses, and simulation
 checks. It describes the current code and saved outputs, rather than proposing
 a replacement model. Reconstruction uncertainty, fixed cluster assignments,
 restricted SES effect modification, and interpretation of the data and derived
-rates are stated explicitly. A read-only inspection of the current inputs also
-shows that every nonzero modeled daily count was reconstructed. This makes
-the treatment of suppression central to interpretation of the heat response.
+rates are stated explicitly. Empirical data checks, main-model findings, prior
+sensitivity results, and simulation recovery results are reported separately in
+\file{latex_documentation/results.pdf}.
 \end{abstract}
 
 \newpage
@@ -99,13 +99,10 @@ Earlier linear-heat models and older methods drafts describe different
 specifications. In particular, the current model has \emph{no fixed linear
 acute-heat slope and no SES-by-acute-heat interaction}.
 
-The retained study dates are May 1--October 31, 2018: 184 calendar days.
-There are 309 modeled ZIP identifiers, 14 socioeconomic clusters, five assigned
-climate zones, and 54,910 usable ZIP-day observations. The reconstructed daily
-file has 56,856 rows; 1,946 rows are excluded for unavailable heat. These counts
-describe the saved inputs inspected for this document. The code checks the
-preserved row layout when fitting; it does not reconstruct eligibility from
-a new study-period query.
+The study period is May 1--October 31, 2018: 184 calendar days. The model
+uses the saved ZIP-day layout after exposure eligibility checks. Empirical
+sample counts, coverage, and exclusions are reported in the companion results
+document, \file{latex_documentation/results.pdf}.
 
 \begin{center}
 \begin{tabular}{p{0.18\linewidth}p{0.73\linewidth}}
@@ -133,7 +130,7 @@ boundaries coincide.
 The source ED filenames are \file{datasets/Dummy_20241005_TotalERDaily.csv} and
 \file{datasets/Dummy_20241005_TotalERMonthly.csv}. Their names contain
 \code{Dummy}; the filenames alone do not establish whether the counts are
-synthetic, perturbed, or observed. Numerical summaries below characterize those
+synthetic, perturbed, or observed. Numerical summaries in the companion results document characterize those
 project inputs and saved fits; empirical public-health claims require
 confirmation of their provenance.
 The modeled outcome is specifically the field \code{D2Dx1}, renamed
@@ -145,10 +142,8 @@ therefore remain data-dictionary requirements.
 
 The ED-file population is constant within each modeled ZIP and is the
 denominator used in fitting. It is not replaced by the ACS clustering
-population. None of the 309 ED population values equals its matched ACS value;
-the ED-to-ACS population ratio ranges from 0.511 to 1.336. Different population
-years or geographic definitions can legitimately produce different values,
-but their provenance must be specified before reporting comparable rates.
+population. Population year and geographic definitions must be specified
+before comparing denominators or reporting comparable rates.
 
 \section{Socioeconomic profiles and clustering}
 \subsection{ACS inputs and geographic selection}
@@ -257,11 +252,8 @@ Among $L$ runs, the chosen run is closest on average to all runs:
 where $v$ indexes the stored pairwise entries. The code then calls
 \code{calcOptimalClustering} on the selected run. The documented default applies
 partitioning around medoids over candidate cluster counts and selects by average
-silhouette width \cite{premium-manual}. The current downstream assignments have
-14 clusters. The saved upstream report selects run 2 of 3; pairwise
-dissimilarity correlations range from 0.9958 to 0.9964. Agreement between these
-runs is a stability summary, not a complete MCMC convergence assessment.
-The pairwise comparison loop assumes at least two runs. With a new empty
+silhouette width \cite{premium-manual}. Empirical clustering stability summaries are reported in the companion
+results document. The pairwise comparison loop assumes at least two runs. With a new empty
 run list and one requested run, R's \code{1:(n_runs-1)} creates \code{1:0}
 rather than an empty iterator; this is a fresh-run execution defect. It does
 not invalidate the reported comparisons among the three retained runs.
@@ -345,28 +337,11 @@ need to be held fixed explicitly if their preservation is required.
 When the monthly total is suppressed but $T_{im}=0$, the routine selects one
 recorded day uniformly and assigns one visit to that day. It assigns zero to
 the remaining days. This branch precedes preservation of the original zeros.
-The current saved input contains seven such assignments, six on days retained
-for modeling.
 
 The final checks require agreement with available exact monthly totals and
 require available suppressed monthly totals to lie in $[1,U_{im}-1]$.
-The read-only inspection found 309 ZIP-months with exact totals and no
-disagreement with them. Three ZIP-months have no monthly counterpart:
-90822 in August and September, and 93563 in June. They contain 91 recorded
-daily zeros and no suppressed daily cells. Those groups have no monthly
-reconciliation constraint.
-
-All 7,012 suppressed daily cells remain between 1 and 11 in the saved file,
-and all are retained for modeling. There are 7,018 nonzero modeled rows:
-7,012 reconstructed suppressed cells and six retained one-visit overrides.
-There are \emph{no exact positive daily observations} among the modeled rows.
-Thus every positive daily outcome used to estimate the heat response depends
-on reconstruction. Monthly information can constrain a total but cannot
-identify the dates of visits within that month on its own. Under the assumed
-positive-suppression rule, the daily flags still identify days with at least
-one visit; reconstruction supplies the unknown magnitudes on those days.
-The completed modeled dataset
-has 16,695 visits; that is a reconstructed count total.
+Empirical reconstruction checks and counts are reported in the companion
+results document.
 
 The allocation algorithm itself does not enforce a daily upper bound after
 reconciliation. Nor does it guarantee preservation of exact positive daily
@@ -411,11 +386,8 @@ Over the retained ZIP-days $\mathcal O$, define
  Z_{it}&=\frac{H_{it}-\bar H}{s_H},&
  c_i&=\frac{1}{n_i}\sum_{t:(i,t)\in\mathcal O}Z_{it},\qquad x_{it}=Z_{it}-c_i.
 \end{align}
-Every usable ZIP-day receives equal weight. The saved inputs give
-$\bar H=81.25498$ and $s_H=8.578685$ in the heat-index units displayed by the
-project as degrees Fahrenheit. Thus one unit of acute heat is about
-$8.58\,{}^\circ\mathrm F$ above the ZIP's retained-period average, not one ZIP's
-own standard deviation. The between-ZIP term $c_i$ is called chronic heat in
+Every usable ZIP-day receives equal weight. One acute-heat unit is the county-wide SD above a ZIP's retained-period
+average, rather than that ZIP's own standard deviation. The between-ZIP term $c_i$ is called chronic heat in
 the code; it is a mean over one observed warm season, not a long-term climatology.
 
 \subsection{Grid evaluation and missing zones}
@@ -431,31 +403,10 @@ The assigned zones are 20, 22, 28, 29, and 30, encoded internally as groups
 is omitted, while the shared heat curve, population exposure, and ZIP intercept
 remain. The group placeholder used internally for missing zones does not
 assign them the first zone's curve: their deviation index is missing.
-The saved coverage report retains Catalina (90704), with usable heat on
-176 of 184 days. The mainland map window restricts display, not eligibility.
+The mainland map window restricts display, not eligibility.
 
-The support differs markedly by zone. The table below counts the usable rows
-and rows at or above the intended upper endpoint $x=1$. It describes support,
-not independent replication: many rows share the same date or ZIP.
-\begin{center}
-\begin{tabular}{lrrrr}
-\toprule
-Zone & ZIPs & ZIP-days & Minimum $x$ & Rows with $x\ge1$ \\
-\midrule
-20 & 3 & 449 & $-3.802$ & 69 \\
-22 & 15 & 2,371 & $-3.448$ & 442 \\
-28 & 120 & 21,613 & $-3.783$ & 3,094 \\
-29 & 144 & 26,030 & $-3.339$ & 2,642 \\
-30 & 24 & 4,080 & $-3.825$ & 691 \\
-Unassigned & 3 & 367 & $-2.576$ & 30 \\
-\bottomrule
-\end{tabular}
-\end{center}
-The two intended contrast endpoints lie within the observed acute-heat range
-of every listed group. This does not guarantee equally precise estimates or
-support for every cluster-month reference at every ZIP. In particular, zone 20
-has only three ZIPs. Predictions at sparse grid nodes depend more on smoothing
-and pooling. The provenance of \file{datasets/cz_zip.csv} and its original
+Empirical zone coverage and support at the heat-contrast endpoints are
+reported in the companion results document. The provenance of \file{datasets/cz_zip.csv} and its original
 zone definitions should be recorded; the fit preserves its encoded linkage
 through the shared grid metadata.
 
@@ -550,9 +501,8 @@ controls bending; it does not itself shrink all possible straight-line heat
 responses to zero. Complete contrasts include the trends retained by the fit.
 The description ``shared curve plus zone deviation'' also does not impose a
 pointwise sum of zero across zones; the priors and data govern that decomposition.
-The saved fit has seven independent constraint rows, consistent with one
-centering constraint for the seasonal curve, one for the shared heat curve, and
-one for each of five zone curves. A sum-to-zero constraint removes an arbitrary
+The constraint structure supplies one centering constraint for the seasonal
+curve, one for the shared heat curve, and one for each of five zone curves. A sum-to-zero constraint removes an arbitrary
 level, while a centered straight line still has zero RW2 penalty. Thus a small
 estimated curvature SD should not be read as evidence of a flat total heat
 effect. The allocation of linear behavior between shared and zone curves also
@@ -653,10 +603,8 @@ The apparent $0/0$ at independence is removable: the final ratio tends to
 $\sqrt{(K-1)/(2K)}$. The code uses a Taylor expansion near zero and stable
 log-sum calculations in the tails. For $K=5$, $\ell_\rho\approx1.243940$;
 the saved table spans $[-300,120]$ in $\vartheta$, with finer spacing near
-zero. The saved normalization is 0.99999999977 and its calibrated positive
-tail is 0.099999999999. These finite numerical checks establish that the
-tabulated implementation represents the stated prior to the tested precision;
-they do not establish that this prior is the best scientific choice.
+zero. Normalization and calibrated-tail checks are reported in the companion
+results document.
 
 \subsection{Negative-binomial size}
 The code specifies \code{prior="pc.mgamma", param=7} for log size.
@@ -733,10 +681,9 @@ approximate posterior represented by the saved fit, not an exact MCMC posterior.
 The active output workflow requests batches of at most 250 draws and restarts
 the worker after at most 250 draws to bound memory. These are computational
 choices; the estimand remains the posterior function in
-equation~\eqref{eq:excess}. The saved validation compared conditional variances
-at three INLA configurations and found a maximum relative error of
-$8.63\times10^{-9}$. This is a finite backend check, not a complete calibration
-test for every posterior functional.
+equation~\eqref{eq:excess}. Finite backend-validation results are reported in the companion results
+document. Such checks do not establish complete calibration of every posterior
+functional.
 
 \subsection{One-SD acute-heat IRR}
 Let $F_z(x)=f_{q(x)}+g_{z,q(x)}$ for assigned zones, and
@@ -846,25 +793,13 @@ posterior point summaries. A standard expression for WAIC is
  \boldsymbol\theta)\mid\mathbf Y\},\\
  \mathrm{WAIC}&=-2(\mathrm{lppd}-p_{\rm WAIC}).
 \end{align}
-These formulas explain the fit--complexity tradeoff; numerical values below
+These formulas explain the fit--complexity tradeoff; reported numerical values
 are the saved INLA outputs. The unit of the pointwise likelihood is a ZIP-day.
 Neither criterion here is a separately conducted temporal or geographic
 holdout experiment.
 
-\begin{center}
-\begin{tabular}{lrrr}
-\toprule
-Likelihood & DIC & WAIC & Plug-in zeros (\%) \\
-\midrule
-Negative binomial & 65,217.11 & 65,260.35 & 86.98 \\
-Poisson & 91,419.61 & 94,386.62 & 74.15 \\
-\bottomrule
-\end{tabular}
-\end{center}
-Observed zeros are 47,892 of 54,910 observations (87.22\%). The NB size posterior
-mean is 0.10323, with 95\% interval 0.09957--0.10720. The ZIP log-rate SD has
-posterior mean 0.2783 and interval 0.2351--0.3233, obtained by transforming the
-precision marginal, not simply inverting its posterior mean.
+Numerical NB and Poisson comparisons, posterior model summaries, and zero
+counts are reported in the companion results document.
 
 For fitted rate mean $\widehat\lambda_{it}$ and mean size $\widehat r$, the
 reported zero calculations use
@@ -875,36 +810,27 @@ reported zero calculations use
 \end{equation}
 They are in-sample plug-in diagnostics. A fully integrated posterior-predictive
 zero probability would average the nonlinear zero probability over posterior
-draws. These results favor NB over this matched Poisson specification; they do
-not establish that all remaining spatial, temporal, or count-distribution
-features are captured. Neither candidate is a separate zero-inflated model.
+draws. These diagnostics assess specified features of the count distribution;
+they do not establish that all spatial or temporal features are captured.
+Neither candidate is a separate zero-inflated model.
 
 \subsection{Joint precision-prior sensitivity}
-The retained scenarios vary all four precision priors together. Data, offsets,
-fixed design, correlation prior, and NB-size prior stay at baseline.
-\begin{center}
-\small
-\begin{tabular}{lrrr}
-\toprule
-Scenario & WAIC & Max. IRR change (\%) & Max. probability change (pp) \\
-\midrule
-PC: $\Prob(\sigma>1)=0.01$ & 65,260.35 & 0 & 0 \\
-PC: $\Prob(\sigma>0.5)=0.01$ & 65,260.56 & 1.86 & 3.12 \\
-PC: $\Prob(\sigma>2)=0.01$ & 65,260.83 & 1.13 & 1.68 \\
-Gamma precision comparator & 65,259.79 & 6.55 & 10.26 \\
-\bottomrule
-\end{tabular}
-\end{center}
-The comparator is $\tau_j\sim\operatorname{Gamma}(1,0.00005)$ in shape--rate
-form. IRR changes are maximum absolute relative median changes against baseline
-across the 42 contrast rows; probability changes are absolute percentage-point
-changes. No alternative changes which 95\% heat-IRR intervals exclude 1.
+The retained scenarios vary all four precision priors together. The baseline
+PC prior has $\Prob(\sigma_j>1)=0.01$; stronger and weaker alternatives replace
+the threshold by 0.5 and 2, respectively. The comparator is
+$\tau_j\sim\operatorname{Gamma}(1,0.00005)$ in shape--rate form.
+Data, offsets, fixed design, correlation prior, and NB-size prior stay at
+baseline. IRR changes are maximum absolute relative median changes against
+baseline across the 42 contrast rows; probability changes are absolute
+percentage-point changes. Interval-exclusion decisions are also compared.
 These checks use fit marginals and generate no new excess-rate draws.
 
-They do not separately identify which precision drives a change. Correlation,
-NB dispersion, reconstruction, and cluster-assignment uncertainty are not varied.
-Earlier fixed-coefficient-prior checks used a different model with linear heat
-slopes; they do not directly validate the current 26-coefficient specification.
+The comparison does not separately identify which precision drives a change.
+Correlation, NB dispersion, reconstruction, and cluster-assignment uncertainty
+are not varied. Earlier fixed-coefficient-prior checks used a different model
+with linear heat slopes; they do not directly validate the current
+26-coefficient specification. Numeric sensitivity findings are reported in
+\file{latex_documentation/results.pdf}.
 
 \subsection{Simulation workflows}
 Both retained simulation versions preserve the LA design, grid, offsets, and
@@ -941,38 +867,37 @@ that fitted surface; it does not draw new generating parameters from their
 posterior and does not test an independent data-generating mechanism.
 
 For curve-node estimates $\widehat h_{bv}$ and generating values $h_{bv}$,
-reported bias and RMSE summarize $e_{bv}=\widehat h_{bv}-h_{bv}$:
+let $e_{bv}=\widehat h_{bv}-h_{bv}$, with $B$ replicates and $J$ nodes.
+RMSE summarizes error magnitude across replicates and nodes. Bias is evaluated
+separately at each node by averaging only across replicates:
 \begin{equation}
- \operatorname{Bias}=\frac1{BJ}\sum_{b,v}e_{bv},\qquad
+ \operatorname{Bias}(v)=\frac1B\sum_{b=1}^B e_{bv},\qquad
  \operatorname{RMSE}=\sqrt{\frac1{BJ}\sum_{b,v}e_{bv}^2}.
 \end{equation}
 Five replicates provide a descriptive recovery check, not a precise calibration
-study. The individual-curve reports omit interval coverage. Signed nodewise bias can
-cancel, especially for centered curves, so a near-zero aggregate bias should
-be read alongside RMSE and the curve plots. Component recovery and recovery of
-their combined heat-response contrasts are distinct questions.
+study. The individual-curve reports omit interval coverage. Aggregate signed
+bias across heat values is omitted because centering can force positive and
+negative errors to cancel even when the curves are inaccurate. Pointwise bias,
+its Monte Carlo standard error, and pointwise RMSE are exported for each
+component and climate zone. In the random-truth version, each error uses that
+replicate's own generating truth. Component recovery and recovery of the
+combined heat response are evaluated separately.
 
-The retained numerical results illustrate that distinction:
-\begin{center}
-\begin{tabular}{lrrr}
-\toprule
-Generating version & Seasonal RMSE & Shared-heat RMSE & Zone-deviation RMSE \\
-\midrule
-Random RW2 & 0.0755 & 0.8640 & 0.8275 \\
-Empirically informed & 0.1151 & 1.0376 & 1.0381 \\
-\bottomrule
-\end{tabular}
-\end{center}
-All entries are on the log-rate component scale and summarize five replicates.
-The corresponding aggregate signed biases have absolute value below
-$9\times10^{-6}$. Because fitted and generating curves are centered, averaging
-nodewise signed errors can be almost mechanically zero despite substantial
-curve discrepancies. The approximately 1.04 log-unit component RMSE in the
-empirically informed runs should therefore be investigated, rather than
-described as accurate component recovery based on bias alone. Complete heat
-IRR recovery is now evaluated separately below. Recovery of $f+g_z$ over its
-whole domain and of the signed excess-rate estimand remains a useful additional
-check. Those targets can behave differently from the separate components.
+\paragraph{Combined shared and climate-zone curves.}
+At every saved heat node $x_v$, the combined truth and estimate are
+\begin{equation}
+ H_{bz}(x_v)=f_b(x_v)+g_{bz}(x_v),\qquad
+ \widehat H_{bz}(x_v)=\widehat f_b(x_v)+\widehat g_{bz}(x_v).
+\end{equation}
+The zone term is omitted for unassigned ZIPs. Components are added within each
+replicate before calculating errors; averaging the components' RMSEs would
+not measure recovery of their sum. The full-grid RMSE weights all 50 heat
+nodes equally. A second RMSE weights each node by its number of observed
+ZIP-days within that response group, so unsupported grid tails receive no
+weight. Replicates receive equal weight in both summaries.
+Numerical component, combined-curve, and IRR recovery results are reported
+in the companion document \file{latex_documentation/results.pdf}, with source
+\file{latex_documentation/results.tex}.
 
 \paragraph{Complete one-SD heat IRR recovery.}
 Both repeated simulation versions also evaluate the main analysis's complete
@@ -1015,6 +940,9 @@ summaries. An analytic benchmark checks known linear responses, cancellation
 of constant levels, zone-column alignment, and the shared-only case.
 The separate \file{LA_simulated_ed/plot_irr_recovery.R} script renders comparison
 figures from the saved CSVs without refitting.
+The existing simulation runners use the reporting functions in
+\file{LA_simulated_ed/irr_recovery_functions.R} for pointwise bias,
+combined-curve RMSE, and combined-curve plots.
 
 The repeated workflows simulate complete NB counts; they do not suppress
 those counts and rerun the reconstruction stage. They therefore do not test
@@ -1027,8 +955,11 @@ signed excess-rate estimand. The separate single-dataset helper
 The current map script exports heat IRRs, posterior probabilities that the
 one-SD IRR exceeds 1, and probabilities that the signed cluster-average excess
 rate exceeds zero. Forest plots provide the associated point and interval
-summaries. The IRR display scale is fixed at 1--2 with endpoint color clipping;
-numeric estimates are retained. Probability palettes span 0--100\% with midpoint
+summaries. The IRR color scale is
+diverging, with blue below one, white at one, and red above one. It is centered
+at one on a logarithmic ratio scale, with reciprocal limits encompassing all
+mapped medians (currently 0.5--2.0); mapped medians are not clipped.
+Probability palettes span 0--100\% with midpoint
 50\%. Missing-result areas are gray and hatched. Map PNGs use a 10-by-8-inch
 canvas at 300 dpi, with matching PDFs.
 
@@ -1038,15 +969,13 @@ the analysis is incorrect; it defines what the available information can
 support and what needs sensitivity assessment.
 \begin{enumerate}
  \item \textbf{Suppression and conditional reconstruction uncertainty.} Unknown
- positive magnitudes are inherent to suppression. In these inputs, 7,012
- suppressed cells plus six
- positive overrides account for all 7,018 nonzero rows. The likelihood conditions
- on their selected allocation, while the daily suppression flags retain
+ positive magnitudes are inherent to suppression. The likelihood conditions
+ on the selected daily allocation, while the daily suppression flags retain
  information about occurrence under the positive-suppression convention.
  The methodological question is sensitivity to the allocation and its omitted
  uncertainty. Repeated feasible allocations, followed by
  refitting, are a priority sensitivity check; a verified suppression likelihood
- would offer a fuller treatment. The seven upstream overrides additionally
+ would offer a fuller treatment. All-zero overrides additionally
  assume the smallest positive monthly total and random dates despite all-zero
  released daily records.
  \item \textbf{Conditional cluster uncertainty.} The ED model treats one selected
@@ -1061,9 +990,8 @@ support and what needs sensitivity assessment.
  scaling uses retained days; bias from nonrandom missingness is not assessed.
  Missing climate zones receive the shared curve only. Direct ZIP--ZCTA identifier
  matching and intersecting-ZCTA selection add geographic assumptions.
- Coverage is highly uneven: ZIP 90822 has usable heat on only 16 of 184 days,
- whereas some ZIPs are nearly complete. The exclusion mechanism and its
- consequences for ZIP means and reference heat need assessment.
+ Uneven coverage and the exclusion mechanism can affect ZIP means and
+ reference heat; empirical coverage findings are in the results document.
  \item \textbf{Temporal and spatial adequacy.} A shared seasonal smooth and iid
  ZIP intercepts do not represent every serial or spatial dependence pattern.
  The current model uses contemporaneous heat only. Lag effects and residual
@@ -1075,8 +1003,8 @@ support and what needs sensitivity assessment.
  joint prior family change. Plug-in zeros and DIC/WAIC are not independent
  predictive validation; the five-replicate simulations do not establish broad
  frequentist coverage or external transportability.
- The sizable component-recovery RMSE and near-zero centered bias should be
- reported together. Blocked date holdouts, ZIP holdouts when geographic
+ Component RMSE and pointwise bias should be assessed separately from
+ combined-curve and IRR recovery. Blocked date holdouts, ZIP holdouts when geographic
  prediction is intended, and posterior-predictive checks of count bins,
  seasonal patterns, and residual dependence would test additional targets.
  \item \textbf{Intrinsic trends and component interpretation.} Sum-to-zero
@@ -1100,8 +1028,8 @@ support and what needs sensitivity assessment.
  \item \textbf{Provenance and denominators.} Resolve the meaning of
  \code{D2Dx1}, the status of the files named \code{Dummy}, the origin of the
  climate zones and heat units, and the population year and geographic basis.
- The ED and ACS population values differ for every modeled ZIP. This difference
- is a verification requirement, not by itself proof of an incorrect offset.
+ The sources, geographic basis, and comparability of the ED and ACS
+ population denominators require verification.
 \end{enumerate}
 
 These findings do not assert the direction or size of resulting bias. In
@@ -1143,7 +1071,7 @@ The full workflow reuses compatible saved results; \code{--fit-only} and
 separate upstream actions, not implicit parts of a map redraw.
 
 The likelihood-comparison workflow protects hashes of all files under
-\file{methods/}, so documentation edits can invalidate its saved protection
+\file{latex_documentation/}, so documentation edits can invalidate its saved protection
 snapshot. A deliberate rerun can use a fresh directory through
 \code{run_likelihood_comparison(output_dir=...)}. Existing snapshots were retained.
 

@@ -7,9 +7,8 @@ Acute heat uses only the shared RW2 curve and correlated climate-zone deviations
 Excess rates: observed heat versus the SES-cluster monthly mean; signed visits/10,000 people/day.
 Maps use the existing mainland extent, 10 by 8 inch canvases, SES outlines and haloed cluster numbers.
 Visual reference: colors and themes preserved in Los_Angeles_discrete_none/heat_map_style.rds.
-IRR legend is fixed at 1.0-2.0 with ticks every 0.2; probability legends remain fixed at 0-100%.
-IRRs outside the display limits use the nearest end color; saved estimates remain unmodified.
-IRR uses the positive side of the climate_zone_added palette: white at 1.0 and red (#B2182B) at 2.0.
+IRR colors use a logarithmic scale with reciprocal limits encompassing all mapped medians, at least 0.5-2.0.
+IRR = 1 is the white midpoint; values below 1 are blue (#2166AC) and above 1 are red (#B2182B). No mapped median is clipped.
 Probability maps retain their climate_zone_added blue-off-white-red palette with midpoint 50%.
 Only three maps are exported: acute-heat IRR, acute-heat IRR exceedance probability, and excess-rate exceedance probability.
 Forest plots: baseline cluster IRRs (separately labeled), acute-heat IRRs, and excess rates.

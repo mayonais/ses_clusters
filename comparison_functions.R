@@ -3,7 +3,7 @@
 protected_output_hashes <- function(output_dir) {
   paths <- c(list.files("Los_Angeles_discrete_none/climate_zone_added_nb_pc", full.names = TRUE),
     list.files("maps/nb_pc_prior", full.names = TRUE, recursive = TRUE),
-    list.files("methods", full.names = TRUE, recursive = TRUE))
+    list.files("latex_documentation", full.names = TRUE, recursive = TRUE))
   paths <- sort(unique(normalizePath(paths[!dir.exists(paths)], winslash = "/", mustWork = TRUE)))
   hashes <- tools::md5sum(paths)
   file <- file.path(output_dir, "protected_files.rds")
